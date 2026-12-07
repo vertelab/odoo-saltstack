@@ -2,7 +2,7 @@
 
 from odoo import fields
 from odoo.tests.common import TransactionCase, tagged
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 
 from unittest.mock import patch
 
@@ -193,12 +193,33 @@ class TestMinionOverview(TransactionCase):
         self.assertEqual(minion.state, 'offline')
 
     def test_sync_refuses_empty_result(self):
-        """An empty manage.status result must not deactivate the registry."""
+        """An empty manage.status result must not deactivate the registry.
+
+        It must also be REPORTED as a failure. Until 2026-12-07 this returned
+        `{'error': ...}` — a normal return value — so `cron_tick` recorded the
+        run as `ok` with `failure_count` 0. A broken Salt API was therefore
+        invisible in every surface for as long as it lasted.
+        """
         minion = self.SaltMinion.create({'name': 'test-keep-1'})
         with patch('odoo.addons.saltstack.models.salt_minion.SaltMinion.'
                    '_call_salt_api', return_value={'return': [{}]}):
-            result = minion.action_sync_all_minions()
-        self.assertIn('error', result)
+            with self.assertRaises(UserError):
+                minion.action_sync_all_minions()
+        minion.invalidate_recordset()
+        self.assertTrue(minion.active, 'registret får aldrig tömmas')
+
+    def test_sync_raises_when_api_is_unreachable(self):
+        """An unreachable Salt API must raise, not return a dict.
+
+        `cron_tick` records a failed run only when the method raises. Mätt
+        2026-12-07: salt-api låg nere i fyra timmar och synken rapporterade
+        `status=ok` varje timme (48–80 ms = connection refused).
+        """
+        minion = self.SaltMinion.create({'name': 'test-keep-2'})
+        with patch('odoo.addons.saltstack.models.salt_minion.SaltMinion.'
+                   '_call_salt_api', side_effect=ConnectionError('refused')):
+            with self.assertRaises(ConnectionError):
+                minion.action_sync_all_minions()
         minion.invalidate_recordset()
         self.assertTrue(minion.active)
 

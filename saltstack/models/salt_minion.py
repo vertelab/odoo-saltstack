@@ -8,6 +8,7 @@ import time
 import psycopg2.errors
 
 from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -2181,8 +2182,15 @@ fi
         try:
             result = self._call_salt_api('runner', None, 'manage.status')
         except Exception as e:
+            # RAISE, do not return. `cron_tick` records a run as failed only
+            # when the method raises — a returned dict is a normal result.
+            # Returning `{'error': ...}` therefore made an API outage look
+            # like a successful run: status `ok`, `failure_count` 0, and the
+            # registry silently frozen. Mätt 2026-12-07: salt-api låg nere i
+            # 4 h, synken "lyckades" på 48–80 ms (connection refused) varje
+            # timme. En riktig synk tar 30–157 s.
             _logger.warning('Minion list failed: %s', e)
-            return {'error': str(e)}
+            raise
 
         returned = result.get('return', [{}])[0]
         if not isinstance(returned, dict):
@@ -2192,11 +2200,27 @@ fi
         all_minions = list(up) + list(down) + list(returned.get('unaccepted') or [])
 
         # Protect the registry: never deactivate everything on an empty result.
+        #
+        # But an empty result has TWO different causes, and conflating them is
+        # how a broken API stayed invisible (2026-12-07):
+        #
+        #   (a) The API answered, but with nothing in it. A real master always
+        #       knows at least its own minion. This is an ERROR — the sync did
+        #       not happen — and must be recorded as a failed run.
+        #   (b) The API is unreachable, or answered with a structure we do not
+        #       recognise. Also an error (the `_call_salt_api` raise above
+        #       covers the unreachable case).
+        #
+        # The deactivation pass is skipped in both cases, which was always the
+        # point of the guard: a broken API must never wipe the registry. What
+        # changes is that the run is now REPORTED as failed instead of `ok`.
         if not all_minions:
             _logger.error(
                 'manage.status returned no minions (raw=%s); refusing to '
                 'sync/deactivate', result)
-            return {'error': 'manage.status returned no minions; registry untouched'}
+            raise UserError(_(
+                'manage.status svarade utan minions — Salt-API:t kan vara '
+                'trasigt. Registret rördes inte.'))
 
         # Bulk-grains: ett anrop mot alla minioner → {minion_id: grains}
         #
