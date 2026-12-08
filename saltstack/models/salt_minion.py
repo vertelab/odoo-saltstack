@@ -2175,6 +2175,16 @@ fi
         'customer', 'dc', 'domain', 'external_domain', 'gw', 'host', 'lxc',
         'odoo_full_version', 'odoo_version', 'os', 'osrelease', 'roles',
         'virtual',
+        # IP-ADRESSERNA MÅSTE VARA MED (2026-12-08, T/12492).
+        # _extract_ips() läser ip4_interfaces, fqdn_ip4 och ipv4 —
+        # ingen av dem fanns i listan. Följden: _apply_grains skrev
+        # private_ip='' och public_ip='' på VARJE bulk-synk och skrev
+        # därmed över de fungerande värdena. Det var hela orsaken till
+        # att beställaren såg tomma IP-fält i minion-listan.
+        # action_sync_from_grains() (en minion) använder grains.items
+        # och fungerade — därför var felet osynligt tills bulk-synken
+        # tog över 2026-11-16.
+        'ip4_interfaces', 'fqdn_ip4', 'ipv4',
     )
 
     def _action_sync_all_minions_once(self):
