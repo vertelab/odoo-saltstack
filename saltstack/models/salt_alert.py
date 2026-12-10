@@ -529,15 +529,29 @@ class SaltAlert(models.Model):
           1. Zabbix alerts whose (host, trigger) is no longer active in
              Zabbix (recovery was never sent to the webhook) -> resolve.
           2. Informational alerts (severity <= 2) older than 7 days
-             with no recent activity -> resolve.
+             with no recent activity -> resolve — MEN bara om Zabbix säger
+             att problemet inte längre är aktivt (T/12748).
           3. Any alert with last_occurrence older than 14 days and
-             occurrences == 1 (dedup missed it) -> resolve.
-        Idempotent. Returns a stats dict.
+             occurrences == 1 (dedup missed it) -> resolve — samma spärr.
+
+        Zabbix skickar aldrig recovery till webhooken, så `last_occurrence`
+        fryser när ett problem fortsätter. Ålder är därför inget bevis på att
+        problemet är borta: mätt 2026-12-10 stängde regel 2/3 168 par som
+        fortfarande var aktiva (regel 3: 117, regel 2: 50, regel 1: 1).
+        Kan Zabbix inte frågas stängs ingenting.
+
+        Idempotent. Returns a stats dict (inkl. `kept_alive` = antal som
+        bevarades för att Zabbix fortfarande har problemet).
         """
         from datetime import timedelta
         now = fields.Datetime.now()
         resolved = 0
-        stats = {"zabbix_recovered": 0, "stale_info": 0, "stale_dupes": 0}
+        stats = {"zabbix_recovered": 0, "stale_info": 0, "stale_dupes": 0,
+                 "kept_alive": 0}
+        # None = Zabbix gick inte att fråga. Då får regel 2 och 3 INTE stänga
+        # något alls — att stänga på ålder när man inte vet om problemet lever
+        # är exakt felet som skapade glappet.
+        zabbix_active_pairs = None
 
         # 1. Zabbix recovery via problem.get + trigger.get (host-aware).
         #
@@ -550,8 +564,13 @@ class SaltAlert(models.Model):
             result = config.zabbix_call('problem.get', {
                 'output': ['eventid', 'objectid', 'name'],
                 'recent': True,
-                'severities': [3, 4, 5],
-                'limit': 1000,
+                # Alla sex severities — inte bara 3-5. Mätt 2026-12-10
+                # (T/12748): med [3,4,5] såg koden 163 av 292 aktiva
+                # problem. Varje aktivt sev 1-2-problem blev osynligt och
+                # stängdes som "zabbix_recovered" — varefter dedupen skapade
+                # en NY rad vid nästa webhook (samma larm varje timme).
+                'severities': [0, 1, 2, 3, 4, 5],
+                'limit': 5000,
             })
             import json as _json
             problems = _json.loads(result) if isinstance(result, str) else result
@@ -578,6 +597,12 @@ class SaltAlert(models.Model):
                 for h in trigger_hosts.get(str(p.get('objectid')), []):
                     active_pairs.add((h, name))
 
+            # Spara paret-listan: regel 2 och 3 MÅSTE fråga Zabbix innan de
+            # stänger, annars stänger de aktiva problem (mätt 2026-12-10:
+            # 168 par stängda medan problemet levde — regel 3 stod för 117,
+            # regel 2 för 50, regel 1 för 1).
+            zabbix_active_pairs = active_pairs
+
             domain = [("resolved", "=", False), ("source", "=", "zabbix")]
             for alert in self.search(domain):
                 norm = (alert.normalized_trigger or alert.trigger_name or "").strip().lower()
@@ -602,6 +627,31 @@ class SaltAlert(models.Model):
         except Exception as e:
             _logger.warning("Auto-resolve Zabbix check failed: %s", e)
 
+        # ── Regel 2 och 3: ålder räcker INTE som bevis ────────────────────
+        #
+        # FÄLLAN (mätt 2026-12-10, T/12748): Zabbix skickar bara webhook vid
+        # NYTT problem — aldrig recovery. `last_occurrence` fryser därför när
+        # problemet fortsätter, och regel 2/3 tittade bara på ålder och antal.
+        # De stängde 168 par som fortfarande var aktiva i Zabbix (regel 3: 117,
+        # regel 2: 50). Konkreta exempel: `hoary` HTTP 500 aktiv sedan 11-14
+        # stängdes av regel 2 den 11-28; `skog-test` provider-saldo stängdes av
+        # regel 3 den 12-09 medan problemet levde.
+        #
+        # Regeln gäller bara larm som INTE kommer från Zabbix, eller Zabbix-larm
+        # som bevisligen inte längre är aktiva. Kan Zabbix inte frågas (None)
+        # stängs ingenting — en gissning är värre än en kvarliggande rad.
+        def _may_resolve(alert):
+            if alert.source != 'zabbix':
+                return True
+            if zabbix_active_pairs is None:
+                return False
+            norm = (alert.normalized_trigger or alert.trigger_name or "").strip().lower()
+            host_name = (alert.host.name or "").strip().lower() if alert.host else ""
+            if not norm:
+                return False
+            return not any(h == host_name and norm in name
+                           for h, name in zabbix_active_pairs)
+
         # 2. Stale informational alerts (sev <= 2, > 7 days)
         cutoff = now - timedelta(days=7)
         domain = [
@@ -611,6 +661,9 @@ class SaltAlert(models.Model):
         ]
         for alert in self.search(domain):
             if not alert.last_occurrence or alert.last_occurrence < cutoff:
+                if not _may_resolve(alert):
+                    stats["kept_alive"] += 1
+                    continue
                 if self._resolve_one(alert):
                     resolved += 1
                     stats["stale_info"] += 1
@@ -623,6 +676,9 @@ class SaltAlert(models.Model):
             ("create_date", "<", cutoff14),
         ]
         for alert in self.search(domain):
+            if not _may_resolve(alert):
+                stats["kept_alive"] += 1
+                continue
             if self._resolve_one(alert):
                 resolved += 1
                 stats["stale_dupes"] += 1
