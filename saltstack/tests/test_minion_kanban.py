@@ -4,7 +4,7 @@
 Run with: checkmodule -d <db> -m saltstack -t
 Covers: the three-tier card hierarchy, the fields that must NOT appear on
 the card, the alert counter that must, the default grouping, and the
-state-column order faulty > offline > online.
+state-column order offline > online.
 
 Why: the visual weight of the card is a spec contract, but it lives only in
 XML and SCSS. Without these tests a future field addition could put IP
@@ -78,7 +78,11 @@ class TestMinionKanbanCard(TransactionCase):
 
 @tagged('post_install', '-at_install')
 class TestMinionStateGroupOrder(TransactionCase):
-    """State columns are ordered faulty > offline > online."""
+    """State columns are ordered offline > online.
+
+    `faulty` was removed in 18.0.1.81.0 (T/12748): state answers only "does
+    the machine answer?". Alert state lives in open_alert_count.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -89,13 +93,13 @@ class TestMinionStateGroupOrder(TransactionCase):
         """group_expand returns the states in priority order."""
         values = self.Minion._group_expand_state([], [])
         self.assertEqual(
-            list(values), ['faulty', 'offline', 'online'],
-            'State columns must be faulty > offline > online, got %s'
+            list(values), ['offline', 'online'],
+            'State columns must be offline > online, got %s'
             % (values,))
 
     def test_group_expand_returns_all_states(self):
-        """All three columns stay visible even when empty."""
-        self.assertEqual(len(self.Minion._group_expand_state([], [])), 3)
+        """Both columns stay visible even when empty."""
+        self.assertEqual(len(self.Minion._group_expand_state([], [])), 2)
 
     def test_read_group_uses_priority_order(self):
         """Grouping on state yields the priority order, not selection order.
@@ -109,5 +113,34 @@ class TestMinionStateGroupOrder(TransactionCase):
             [], ['state'], ['state'])
         values = [r['state'] for r in rows]
         self.assertEqual(
-            values, ['faulty', 'offline', 'online'],
+            values, ['offline', 'online'],
             'Grouped state columns came back as %s' % (values,))
+
+
+@tagged('post_install', '-at_install')
+class TestMinionStateHasNoFaulty(TransactionCase):
+    """`faulty` is gone from state — alert state is open_alert_count.
+
+    T/12748: state answers only "does the machine answer?". Keeping `faulty`
+    in the selection would let a future writer fold the two measures back
+    together and silently resurrect the bug.
+    """
+
+    def test_state_selection_has_no_faulty(self):
+        selection = dict(self.env['salt.minion']._fields['state'].selection)
+        self.assertNotIn('faulty', selection,
+                         'state must not offer `faulty` — alert state belongs '
+                         'in open_alert_count')
+        self.assertEqual(set(selection), {'online', 'offline'})
+
+    def test_views_do_not_filter_on_faulty(self):
+        """No view may read state == 'faulty' as a synonym for "has alerts"."""
+        for xmlid in ('saltstack.view_salt_minion_kanban',
+                      'saltstack.view_salt_minion_list',
+                      'saltstack.view_salt_minion_form',
+                      'saltstack.view_salt_minion_search'):
+            arch = self.env.ref(xmlid).arch
+            self.assertNotIn("state == 'faulty'", arch,
+                             '%s still references state == faulty' % xmlid)
+            self.assertNotIn("('state', '=', 'faulty')", arch,
+                             '%s still filters on faulty' % xmlid)

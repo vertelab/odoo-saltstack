@@ -168,9 +168,16 @@ class TestMinionOverview(TransactionCase):
         self.assertFalse(minion.partner_id)
         self.assertEqual(minion.customer, 'Ingen Sådan Kund')
 
-    def test_state_faulty_when_open_alert(self):
+    def test_state_stays_online_when_open_alert(self):
+        """An open alert must NOT flip a fresh minion to a non-online state.
+
+        T/12748: state answers "does the machine answer?". A minion that
+        answered recently stays online even with unresolved alerts; the alert
+        is carried by open_alert_count, not by state. Before this, the same
+        minion showed `faulty` and 97 answering machines looked broken.
+        """
         minion = self.SaltMinion.create({
-            'name': 'test-faulty-1',
+            'name': 'test-alert-online-1',
             'last_seen': fields.Datetime.now(),
         })
         minion._compute_state()
@@ -182,7 +189,9 @@ class TestMinionOverview(TransactionCase):
         })
         minion._update_open_alert_count()
         self.assertEqual(minion.open_alert_count, 1)
-        self.assertEqual(minion.state, 'faulty')
+        self.assertEqual(minion.state, 'online',
+                         'An open alert must not change state — the machine '
+                         'answered, so it is online')
         alert.action_mark_resolved()
         minion.invalidate_recordset()
         self.assertEqual(minion.open_alert_count, 0)
@@ -323,12 +332,18 @@ class TestStateThreshold(TransactionCase):
         })
         self.assertEqual(minion.state, 'offline')
 
-    def test_state_faulty_beats_online(self):
-        """An unresolved alert wins over a fresh last_seen."""
+    def test_state_ignores_open_alerts(self):
+        """A fresh last_seen stays online regardless of open alerts.
+
+        T/12748: the two measures are separate. This replaces
+        test_state_faulty_beats_online, which asserted the inverted behaviour
+        (an alert turning a fresh machine into `faulty`).
+        """
         from datetime import datetime
         minion = self.SaltMinion.create({
-            'name': 'test-threshold-faulty',
+            'name': 'test-threshold-alert-online',
             'last_seen': datetime.now(),
             'open_alert_count': 1,
         })
-        self.assertEqual(minion.state, 'faulty')
+        self.assertEqual(minion.state, 'online',
+                         'open_alert_count must not affect state')

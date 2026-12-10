@@ -181,31 +181,32 @@ class SaltMinion(models.Model):
         selection=[
             ('online', 'Online'),
             ('offline', 'Offline'),
-            ('faulty', 'Faulty'),
         ],
         string='Status',
         compute='_compute_state',
         store=True,
         default='offline',
         group_expand='_group_expand_state',
-        help='Trafikljus för maskinen — inte en synkstatus.\n'
+        help='Svarar maskinen? — inte en larmstatus.\n'
              '\n'
-             'Prioritetsordning: faulty > online > offline.\n'
-             '\n'
-             '• Faulty — maskinen har olösta larm (open_alert_count > 0). '
-             'Går före allt annat: en maskin kan synka perfekt och ändå '
-             'ha larm.\n'
              '• Online — maskinen svarade vid senaste synken, dvs. last_seen '
              'ligger inom tidsfönstret.\n'
              '• Offline — maskinen svarade inte, eller har inte setts inom '
              'fönstret.\n'
              '\n'
+             'state svarar BARA på frågan "svarar maskinen?". Larmtillståndet '
+             'är ett separat mått: läs open_alert_count (och den röda '
+             'larmmarkeringen i vyn). Fram till 18.0.1.81.0 fanns ett tredje '
+             'värde, faulty, som slog ihop de två måtten — en maskin med ett '
+             'olöst larm visades faulty även när den svarade perfekt. Det '
+             'gjorde att 97 friska maskiner såg trasiga ut och att de som '
+             'visades online var de som INTE synts nyligen (T/12748).\n'
+             '\n'
              'Tidsfönstret följer synkintervallet: max(1 h, 1,5 × intervallet). '
              'Med dygnssynk blir det 36 h. Se _state_threshold_hours().\n'
              '\n'
              'Vill du veta NÄR maskinen sågs senast, läs last_seen. Vill du '
-             'veta när grains senast hämtades, läs last_sync. De är separata '
-             'fält — state svarar bara på frågan "är maskinen frisk?"',
+             'veta när grains senast hämtades, läs last_sync.',
     )
     open_alert_count = fields.Integer(
         string='Open Alerts',
@@ -454,18 +455,21 @@ class SaltMinion(models.Model):
 
     @api.model
     def _group_expand_state(self, states, domain):
-        """Column order for the state grouping: faulty > offline > online.
+        """Column order for the state grouping: offline > online.
 
-        The selection order is online/offline/faulty (the order the values
-        were introduced in), but the kanban must put the most urgent column
-        leftmost. group_expand controls both which groups are shown and in
-        which order, so returning the values in priority order is enough —
-        the priority logic itself (_compute_state) is untouched.
+        The selection order is online/offline, but the kanban must put the
+        column that needs attention leftmost. group_expand controls both which
+        groups are shown and in which order, so returning the values in
+        priority order is enough — the priority logic itself (_compute_state)
+        is untouched.
 
-        All three states are always returned, so an empty column stays
-        visible instead of disappearing when no minion has that state.
+        Both states are always returned, so an empty column stays visible
+        instead of disappearing when no minion has that state.
+
+        `faulty` was removed in 18.0.1.81.0 (T/12748): state now answers only
+        "does the machine answer?". Alert state lives in open_alert_count.
         """
-        return ['faulty', 'offline', 'online']
+        return ['offline', 'online']
 
     def _sync_interval_hours(self):
         """Return the minion-sync interval in hours, read from `cron.task`.
@@ -518,21 +522,24 @@ class SaltMinion(models.Model):
         hours = self._sync_interval_hours() * self._STATE_THRESHOLD_FACTOR
         return max(self._STATE_THRESHOLD_DEFAULT_HOURS, hours)
 
-    @api.depends('last_seen', 'open_alert_count')
+    @api.depends('last_seen')
     def _compute_state(self):
-        """Semaphore: faulty (unresolved alerts) > online > offline.
+        """Semaphore: online (answered recently) vs offline.
 
         The threshold follows the minion-sync interval — see
         `_state_threshold_hours()`. Computed once for the recordset: the
         interval is a property of the schedule, not of the individual minion.
+
+        `open_alert_count` is deliberately NOT a dependency: whether a machine
+        answers and whether it has open alerts are two separate measures
+        (T/12748). Folding them together made 97 answering machines show up
+        as `faulty` and the 49 actually-stale ones show up as `online`.
         """
         from datetime import datetime, timedelta
         hours = self._state_threshold_hours() if self else 1.0
         threshold = datetime.now() - timedelta(hours=hours)
         for rec in self:
-            if rec.open_alert_count > 0:
-                rec.state = 'faulty'
-            elif rec.last_seen and rec.last_seen > threshold:
+            if rec.last_seen and rec.last_seen > threshold:
                 rec.state = 'online'
             else:
                 rec.state = 'offline'

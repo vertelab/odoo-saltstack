@@ -79,10 +79,13 @@
 
                                 <!-- Tier 2: åtgärdsbehov -->
                                 <div class="o_minion_card__attention">
+                                    <!-- state = svarar maskinen? (online/offline).
+                                         Larmtillståndet är ett eget mått: den
+                                         röda larmräknaren intill (open_alert_count).
+                                         De två får inte slås ihop (T/12748). -->
                                     <field name="state" widget="badge"
                                            class="o_minion_card__state"
                                            decoration-success="state == 'online'"
-                                           decoration-danger="state == 'faulty'"
                                            decoration-muted="state == 'offline'"/>
                                     <button t-if="record.open_alert_count.raw_value &gt; 0"
                                             name="action_show_alerts" type="object"
@@ -147,8 +150,7 @@
                     <field name="storage_total_gb" string="Storage (GB)"/>
                     <field name="odoo_user_count" string="Odoo-användare"/>
                     <field name="odoo_coworker_tokens_m" string="1M systemtokens"/>
-                    <field name="state" decoration-danger="state == 'faulty'"
-                           decoration-success="state == 'online'"
+                    <field name="state" decoration-success="state == 'online'"
                            decoration-muted="state == 'offline'"/>
                     <field name="open_alert_count" string="Larm"
                            decoration-danger="open_alert_count &gt; 0"/>
@@ -507,8 +509,6 @@
                             domain="[('state', '=', 'online')]"/>
                     <filter name="offline" string="Offline"
                             domain="[('state', '=', 'offline')]"/>
-                    <filter name="faulty" string="Har larm (faulty)"
-                            domain="[('state', '=', 'faulty')]"/>
                     <filter name="has_alerts" string="Har larm"
                             domain="[('open_alert_count', '&gt;', 0)]"/>
                     <filter name="containers" string="Containers"

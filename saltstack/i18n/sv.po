@@ -358,10 +358,6 @@ msgstr ""
 msgid "Error"
 msgstr "Fel"
 #. module: saltstack
-#: model:ir.model.fields.selection,name:saltstack.selection__salt_minion__state__faulty
-msgid "Faulty"
-msgstr "Felaktig"
-#. module: saltstack
 #: model_terms:ir.ui.view,arch_db:saltstack.view_salt_runlog_search
 msgid "Fel"
 msgstr ""
@@ -417,10 +413,6 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:saltstack.view_salt_runlog_search
 msgid "Group By"
 msgstr "Gruppera efter"
-#. module: saltstack
-#: model_terms:ir.ui.view,arch_db:saltstack.view_salt_minion_search
-msgid "Har larm (faulty)"
-msgstr "Har larm (felaktig)"
 #. module: saltstack
 #: model:ir.model.fields,field_description:saltstack.field_salt_minion__has_message
 #: model:ir.model.fields,field_description:saltstack.field_salt_pillar__has_message
@@ -658,9 +650,25 @@ msgstr ""
 #. module: saltstack
 #: model:ir.model.fields,help:saltstack.field_salt_minion__state
 msgid ""
-"Minion-status semaphore: faulty (olösta larm) > online (svarar) > offline "
-"(svarar ej)."
-msgstr "Minion-status-semafor: faulty (olösta larm) > online (svarar) > offline (svarar ej)."
+"Svarar maskinen? — inte en larmstatus.\n"
+"\n"
+"• Online — maskinen svarade vid senaste synken, dvs. last_seen ligger inom "
+"tidsfönstret.\n"
+"• Offline — maskinen svarade inte, eller har inte setts inom fönstret.\n"
+"\n"
+"state svarar BARA på frågan \"svarar maskinen?\". Larmtillståndet är ett "
+"separat mått: läs open_alert_count (och den röda larmmarkeringen i vyn). "
+"Fram till 18.0.1.81.0 fanns ett tredje värde, faulty, som slog ihop de två "
+"måtten — en maskin med ett olöst larm visades faulty även när den svarade "
+"perfekt. Det gjorde att 97 friska maskiner såg trasiga ut och att de som "
+"visades online var de som INTE synts nyligen (T/12748).\n"
+"\n"
+"Tidsfönstret följer synkintervallet: max(1 h, 1,5 × intervallet). Med "
+"dygnssynk blir det 36 h. Se _state_threshold_hours().\n"
+"\n"
+"Vill du veta NÄR maskinen sågs senast, läs last_seen. Vill du veta när "
+"grains senast hämtades, läs last_sync."
+msgstr ""
 #. module: saltstack
 #: model:ir.actions.act_window,name:saltstack.action_salt_minion
 #: model:ir.ui.menu,name:saltstack.menu_salt_minion

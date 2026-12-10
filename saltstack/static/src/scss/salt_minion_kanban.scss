@@ -27,11 +27,9 @@ $o-minion-card-aside: 76px; // 64px ruta + luft
 }
 
 // Tillstånd. offline är medvetet omarkerad (grå) — frånvaro är inte ett
-// larm, och en färgad kant på varje nersläckt maskin dränker faulty.
-.o_minion_card__body--faulty {
-    --o-minion-card-accent: var(--danger, #dc3545);
-}
-
+// larm. Larmtillståndet bor i den röda larmräknaren (open_alert_count), inte
+// i kantfärgen: en maskin som svarar men har larm ska se grön ut med en röd
+// siffra, inte röd (T/12748).
 .o_minion_card__body--online {
     --o-minion-card-accent: var(--success, #28a745);
 }
