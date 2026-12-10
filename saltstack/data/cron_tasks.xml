@@ -118,5 +118,34 @@
             <field name="active" eval="True"/>
         </record>
 
+
+        <!-- ── Ålderskontroll av registret — kadens `hour` ────────────── -->
+        <!--
+             T/12492 (2026-12-08). Registret stod still i 39 dygn utan att
+             någon yta visade det: `minion_sync` rapporterade `ok` varje
+             timme, `failure_count` stod på 0, och ingen jämförde
+             `max(last_sync)` mot någonting.
+
+             Detta är den ENDA av åtgärderna som UPPTÄCKER tysta fel.
+             Restart=always, den budgeterade hooken och IP-grainsen
+             förhindrar eller synliggör — den här larmar när något ändå
+             går sönder.
+
+             Kadens `hour` (inte `min`): tröskeln är 1,5 x synkintervallet
+             = 1,5 h, så en kontroll i timmen räcker. Jobbet är en enda
+             `search` med `limit=1` — billigt.
+        -->
+        <record id="cron_task_check_sync_age" model="cron.task">
+            <field name="name">Saltstack: kontrollera att registret uppdateras</field>
+            <field name="technical_name">check_sync_age</field>
+            <field name="module">saltstack</field>
+            <field name="model_name">salt.minion</field>
+            <field name="method_name">action_cron_check_sync_age</field>
+            <field name="cadence">hour</field>
+            <field name="sequence">15</field>
+            <field name="timeout_seconds">120</field>
+            <field name="active" eval="True"/>
+        </record>
+
     </data>
 </odoo>

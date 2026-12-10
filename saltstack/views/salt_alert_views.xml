@@ -61,6 +61,12 @@
                             <group>
                                 <group string="Alert" class="alert-group">
                                     <field name="host"/>
+                                    <!-- Avsändarens värdnamn. Synligt när
+                                         host är tomt (ingen salt.minion
+                                         matchade) — annars skulle larmet
+                                         inte gå att läsa alls. T/12492. -->
+                                    <field name="host_name"
+                                           invisible="host"/>
                                     <field name="dc"/>
                                     <field name="source"/>
                                     <field name="category"/>

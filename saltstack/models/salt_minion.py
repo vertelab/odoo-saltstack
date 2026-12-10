@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import time
+from datetime import timedelta
 
 import psycopg2.errors
 
@@ -2420,7 +2421,12 @@ fi
         ], limit=1)
         if not existing:
             Alert.create({
-                'source': 'salt',
+                # INGEN kalla: source ar ett Selection som basmodulen
+                # lamnar TOMT - bryggmodulerna (zabbix, wazuh) lagger till
+                # sina varden via selection_add. 'salt' finns inte och ger
+                # ValueError("Wrong value for saltstack.alert.source").
+                # category='process' beskriver larmet anda.
+                'source': False,
                 'category': 'process',
                 'severity': 12,
                 'trigger_name': trigger,
@@ -2463,7 +2469,12 @@ fi
         ], limit=1)
         if not existing:
             Alert.create({
-                'source': 'salt',
+                # INGEN kalla: source ar ett Selection som basmodulen
+                # lamnar TOMT - bryggmodulerna (zabbix, wazuh) lagger till
+                # sina varden via selection_add. 'salt' finns inte och ger
+                # ValueError("Wrong value for saltstack.alert.source").
+                # category='process' beskriver larmet anda.
+                'source': False,
                 'category': 'process',
                 'severity': 12,
                 'trigger_name': trigger,

@@ -31,6 +31,16 @@ class SaltAlert(models.Model):
         'salt.minion', string='Host', ondelete='cascade',
         required=False,
         help='Berörd minion (salt.minion). Klickbar.')
+    # Namnet som avsändaren angav, bevarat ÄVEN när det inte matchar en
+    # minion (2026-12-08, T/12492). Tidigare skapades en salt.minion för
+    # varje okänt hostnamn — 17 påhittade "Zabbix server (Tahr)"-rader i
+    # registret. Nu bevaras namnet här i stället, så larmet fortfarande
+    # går att läsa och gruppera på.
+    host_name = fields.Char(
+        string='Hostnamn (avsändarens)',
+        index=True,
+        help='Värdnamnet så som Zabbix/Wazuh angav det. Sätts alltid, '
+             'även när ingen salt.minion matchar.')
     # Datacenter — hämtas från minionen (ska/sto osv)
     dc = fields.Selection(
         selection=[], store=True,
@@ -216,7 +226,8 @@ class SaltAlert(models.Model):
     def _compute_name(self):
         for rec in self:
             source = dict(rec._fields['source'].selection).get(rec.source, rec.source or '')
-            host_label = rec.host.name if rec.host else (rec.host or '')
+            host_label = (rec.host.name if rec.host
+                          else (rec.host_name or ''))
             # Löpnummer-prefix (L00001, L00002, ...) — deterministiskt från
             # record-id så det aldrig dupliceras.
             num = ('L%05d' % rec.id) if rec.id else ''
@@ -278,11 +289,29 @@ class SaltAlert(models.Model):
 
             # Matcha/find-or-create salt.minion för host-namnet. host (Many2one)
             # pekar på minion-posten.
+            # Skapa ALDRIG en salt.minion här (2026-12-08, T/12492).
+            #
+            # Den här raden gjorde `salt.minion.create({'name': host_name})`
+            # för varje larm med ett hostnamn som inte matchade en minion.
+            # Resultat efter några månader: 17 aktiva rader "Zabbix server
+            # (Tahr)" och 11 "Wazuh heartbeat (extern puls)" — påhittade
+            # maskiner som ingen synk någonsin rör, och som förorenar
+            # minion-listan (action 2948) för operatören.
+            #
+            # Ett larm om en host som inte är en minion är fullt giltigt —
+            # Zabbix larmar om Tahr (en riktig maskin, men inte en Salt-
+            # minion) och Wazuh om en extern puls. Larmet ska sparas med
+            # `host` tomt och `host_name` bevarat, inte fabricera en minion.
+            #
+            # Webhook-kontraktet är oförändrat: samma payload, alltid 200.
             minion = self.env['salt.minion'].search(
                 [('name', '=', host_name)], limit=1)
             if not minion:
-                minion = self.env['salt.minion'].create({'name': host_name})
-            host_id = minion.id
+                _logger.info(
+                    'Driftlarm: %r är ingen Salt-minion — larmet sparas '
+                    'utan host-koppling (ingen salt.minion skapas)',
+                    host_name)
+            host_id = minion.id if minion else False
 
             # ── Dedup: same host + normalized trigger, previous not resolved
             existing = self.search([
@@ -311,6 +340,7 @@ class SaltAlert(models.Model):
             now = fields.Datetime.now()
             alert = self.create({
                 'host': host_id,
+                'host_name': host_name,
                 'source': source or False,
                 'category': category,
                 'severity': self._parse_severity(payload.get('severity')),
@@ -563,6 +593,14 @@ class SaltAlert(models.Model):
         # high" on tahr kept 55 stale load alerts alive fleet-wide).
         try:
             config = self.env['zabbix.api']
+            # Alla severities — inte bara 3-5. Zabbix har sex nivåer
+            # (0 not classified, 1 info, 2 warning, 3 average, 4 high,
+            # 5 disaster). Med bara [3,4,5] såg koden 163 av 292 aktiva
+            # problem: varje aktivt sev 1-2-problem blev osynligt, gav
+            # still_active=False och stängdes som "zabbix_recovered".
+            # Eftersom dedup kräver resolved=False skapades då en NY rad
+            # vid nästa webhook — samma larm varje timme. Uppmätt
+            # 2026-11-25: 132 aktiva problem osynliga för denna fråga.
             result = config.zabbix_call('problem.get', {
                 'output': ['eventid', 'objectid', 'name'],
                 'recent': True,

@@ -155,32 +155,57 @@ class SaltAlert(models.Model):
             return str(value.name or '')
         return str(value)
 
-    def _matching_skills(self):
-        """Skills vars trigger_keywords matchar larmet (helord).
+    # Ord som är så vanliga i driftlarm att de inte säger vilken domän
+    # larmet tillhör. De får aldrig räcka ensamma som matchning — då skriver
+    # vi erfarenheter på fel skill (ett disk-larm hamnade på odoo-eam bara
+    # för att "request" finns i "read/write request responses").
+    _GENERIC_KEYWORDS = frozenset((
+        'read', 'write', 'request', 'response', 'responses', 'alert',
+        'trigger', 'event', 'problem', 'host', 'login', 'search', 'usage',
+        'high', 'low', 'changed', 'available', 'check', 'checks', 'service',
+        'running', 'failed', 'generisk', 'refererar',
+    ))
 
-        Samma matchningsregel som skill-aktiveringen i ai_agent_core, så att
-        den erfarenhet vi loggar hamnar på precis de skills som faktiskt
-        aktiverades för larmet.
+    def _matching_skills(self):
+        """Skills vars trigger_keywords matchar larmet.
+
+        Viktningsregel (2026-11-25): en träff på ett generiskt drift-ord
+        (se _GENERIC_KEYWORDS) räcker INTE — skillen måste matcha på minst
+        ett domänspecifikt nyckelord. Skälet är mätbart: disk-larmet
+        "Linux: vdb: Disk read/write request responses are too high"
+        matchade odoo-rpc via "read" och odoo-eam via "request", vilket gav
+        5 UPDATE ai_skill per triage (1 425/dag) och låskontention nog att
+        fälla 698 diagnoser.
+
+        Textfältet är begränsat till trigger_name + category: description
+        innehåller Zabbix fritext och host är ett egennamn — ingen av dem
+        säger något om vilken domän larmet hör till.
         """
         self.ensure_one()
         import re
         Skill = self.env['ai.skill']
         text = ' '.join([
             self._alert_text_part(self.trigger_name),
-            self._alert_text_part(self.description),
             self._alert_text_part(self.category),
-            self._alert_text_part(self.host),
         ]).lower()
         if not text.strip():
             return Skill.browse()
+
+        def _hits(kw):
+            # Tillåt enkel plural/ändelse på nyckelordet (postgres → postgresql,
+            # alert → alerts) men aldrig ett prefix inuti ett annat ord.
+            return bool(re.search(r'(?<![a-z0-9])' + re.escape(kw)
+                                  + r'(?:ql|s|es|en)?(?![a-z0-9])', text))
+
         matched = Skill.browse()
         for skill in Skill.search([]):
-            for kw in re.split(r'[,\n]', skill.trigger_keywords or ''):
-                kw = kw.strip().lower()
-                if not kw:
+            kws = [k.strip().lower()
+                   for k in re.split(r'[,\n]', skill.trigger_keywords or '')
+                   if k.strip()]
+            for kw in kws:
+                if kw in self._GENERIC_KEYWORDS:
                     continue
-                if re.search(r'(?<![a-z0-9])' + re.escape(kw)
-                             + r'(?![a-z0-9])', text):
+                if _hits(kw):
                     matched |= skill
                     break
         return matched
