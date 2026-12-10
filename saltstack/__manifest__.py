@@ -2,7 +2,7 @@
 
 {
     'name': 'SaltStack Infrastructure',
-    'version': '18.0.1.79.0',
+    'version': '18.0.1.80.0',
     'category': 'Infrastructure',
     'summary': 'Manage SaltStack minions, pillar anchors and infrastructure.',
     'description': '''
@@ -35,6 +35,7 @@ Features:
         'data/cron_tasks.xml',
         'data/sync_cron.xml',
         'data/alert_count_cron.xml',
+        'data/guards_cron.xml',
         'data/sync_snapshot_cron.xml',
         'data/sync_dirvish_snapshot_cron.xml',
         'data/auto_resolve_cron.xml',

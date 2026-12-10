@@ -2364,6 +2364,104 @@ fi
         minions._update_open_alert_count()
         return {'minions': len(minions)}
 
+    def action_cron_check_sync_age(self):
+        """Vakt: har registret uppdaterats nyligen? (T/12492, T/51526)
+
+        VARFÖR (mätt 2026-12-07): `minion_sync` körde, tog 48-80 ms och
+        rapporterade status `ok` — men fälten fylldes aldrig. Transporten
+        (salt-api :8377) var död, och felet svaldes: `_action_sync_all_
+        minions_once` fångade undantaget och returnerade en dict, vilket
+        cron_tick såg som ett normalt returvärde.
+
+        Körningstiderna avslöjade det: 48-80 ms är *connection refused*.
+        En riktig synk tar 30-157 s (mätt 157 289 ms 2026-12-03).
+
+        Den här vakten mäter RESULTATET, inte körningen: hur gammalt är
+        `max(last_sync)` jämfört med synkens intervall? Är det äldre än
+        2x intervallet har synken inte gjort sitt jobb — oavsett vad
+        `failure_count` säger.
+
+        Dedup via `normalized_trigger` så larmet inte skapas om varje
+        timme: ett olöst larm med samma (host, trigger) räcker.
+        """
+        from datetime import datetime, timedelta
+
+        hours = self._sync_interval_hours() * 2
+        cutoff = datetime.now() - timedelta(hours=hours)
+        newest = self.search([('active', '=', True)], order='last_sync desc',
+                             limit=1)
+        newest_sync = newest.last_sync if newest else False
+
+        if newest_sync and newest_sync >= cutoff:
+            return {'stale': False, 'newest_sync': str(newest_sync),
+                    'threshold_hours': hours}
+
+        # Avvikelse: registret är äldre än 2x intervallet.
+        trigger = 'Minion-registret har inte uppdaterats'
+        Alert = self.env['saltstack.alert']
+        existing = Alert.search([
+            ('resolved', '=', False),
+            ('normalized_trigger', '=', trigger.lower()),
+        ], limit=1)
+        if not existing:
+            Alert.create({
+                'source': 'salt',
+                'category': 'process',
+                'severity': 12,
+                'trigger_name': trigger,
+                'description': (
+                    'Senaste last_sync: %s. Tröskel: %s h (2x synkens '
+                    'intervall). Synken kör men fyller inga fält — '
+                    'kontrollera salt-api :8377 på mastern.'
+                    % (newest_sync or '(aldrig)', hours)),
+                'host': newest.id if newest else False,
+                'timestamp': datetime.now(),
+                'last_occurrence': datetime.now(),
+            })
+        return {'stale': True, 'newest_sync': str(newest_sync or ''),
+                'threshold_hours': hours,
+                'alert_created': not bool(existing)}
+
+    def action_cron_check_none_minions(self):
+        """Vakt: har en salt.minion-post skapats med name 'None'? (T/51526)
+
+        VARFÖR: `zabbix.init` renderade `Hostname={{ pillar.get('minion_id',
+        grains['id']) }}` och gav `None` när pillar saknade nyckeln. Flera
+        agenter rapporterade hostname "None" till Zabbix, som
+        auto-registrerade dem under en ghost-host — och Odoo skapade en
+        ofullständig `salt.minion`-post "None".
+
+        Sex sådana poster ligger kvar inaktiva (id 635, 639, 641, 642, 657,
+        665). De är ofarliga som inaktiva, men en NY aktiv post med name
+        'None' betyder att fällan slagit till igen.
+
+        Larmar bara på AKTIVA poster — de inaktiva är redan städade.
+        """
+        bad = self.search([('name', 'in', ['None', '']), ('active', '=', True)])
+        if not bad:
+            return {'bad': 0}
+        trigger = 'Minion-post med namn None'
+        Alert = self.env['saltstack.alert']
+        existing = Alert.search([
+            ('resolved', '=', False),
+            ('normalized_trigger', '=', trigger.lower()),
+        ], limit=1)
+        if not existing:
+            Alert.create({
+                'source': 'salt',
+                'category': 'process',
+                'severity': 12,
+                'trigger_name': trigger,
+                'description': (
+                    '%d aktiv(a) salt.minion-poster har name "None" eller tomt: '
+                    '%s. Kontrollera zabbix.init-mallens Hostname-uttryck.'
+                    % (len(bad), ', '.join(bad.mapped('name') or ['(tom)']))),
+                'host': bad[0].id,
+                'timestamp': datetime.now(),
+                'last_occurrence': datetime.now(),
+            })
+        return {'bad': len(bad), 'alert_created': not bool(existing)}
+
     def action_cron_sync_all(self):
         """Scheduled sync: refresh minions and pillars from Salt Master.
 

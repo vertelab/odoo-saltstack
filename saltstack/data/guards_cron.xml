@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ── Två vakter i cron_tick-motorn (T/51526, 2026-12-10) ────────── -->
+    <!--
+         Båda mäter RESULTATET av en kedja, inte att jobbet kördes. Det är
+         skillnaden som saknades 2026-12-07: `minion_sync` körde, tog 48-80 ms
+         och rapporterade `ok` — medan transporten var död. En vakt som mäter
+         `failure_count` hade sagt att allt var bra.
+
+         Kadens `hour`: en gång i timmen räcker. Båda är billiga (en search
+         respektive en search med limit 1) och dedupar via
+         `normalized_trigger`, så ett olöst larm skapas inte om.
+    -->
+    <data noupdate="1">
+
+        <record id="cron_task_check_sync_age" model="cron.task">
+            <field name="name">Saltstack: kontrollera att registret uppdateras</field>
+            <field name="technical_name">check_sync_age</field>
+            <field name="module">saltstack</field>
+            <field name="model_name">salt.minion</field>
+            <field name="method_name">action_cron_check_sync_age</field>
+            <field name="cadence">hour</field>
+            <field name="sequence">20</field>
+            <field name="timeout_seconds">120</field>
+            <field name="active" eval="True"/>
+        </record>
+
+        <record id="cron_task_check_none_minions" model="cron.task">
+            <field name="name">Saltstack: kontrollera None-poster i registret</field>
+            <field name="technical_name">check_none_minions</field>
+            <field name="module">saltstack</field>
+            <field name="model_name">salt.minion</field>
+            <field name="method_name">action_cron_check_none_minions</field>
+            <field name="cadence">hour</field>
+            <field name="sequence">30</field>
+            <field name="timeout_seconds">60</field>
+            <field name="active" eval="True"/>
+        </record>
+
+    </data>
+</odoo>
