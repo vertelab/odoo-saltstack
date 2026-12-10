@@ -2,7 +2,7 @@
 
 {
     'name': 'SaltStack Infrastructure',
-    'version': '18.0.1.76.0',
+    'version': '18.0.1.79.0',
     'category': 'Infrastructure',
     'summary': 'Manage SaltStack minions, pillar anchors and infrastructure.',
     'description': '''
@@ -24,7 +24,7 @@ Features:
     # `cron.task` records, so it must name the engine it writes into. It used
     # to arrive transitively via `ai_agent_core`, which is an invisible
     # coupling — `saltstack_storage` already declares it the same way.
-    'depends': ['base', 'mail', 'cron_tick'],
+    'depends': ['base', 'base_automation', 'mail', 'cron_tick'],
     'data': [
         'security/saltstack_groups.xml',
         'data/model_registry.xml',
@@ -49,6 +49,7 @@ Features:
         'views/salt_backup_server_views.xml',
         'views/salt_alert_views.xml',
         'views/salt_runlog_views.xml',
+        'views/saltstack_automation_menu.xml',
     ],
     'assets': {
         'web.assets_backend': [

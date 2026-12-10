@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ── Menynamn: "Automation" är Odoos tekniska meny ──────────────── -->
+    <!--
+         T/51526 (2026-12-10). Odoos `Settings → Technical → Automation` heter
+         "Automation" och innehåller Automation Rules, Scheduled Actions och
+         Scheduled Action Triggers. Samtidigt används ordet "Automation" i
+         Driftsloggen om något HELT annat: klassen "Automation" i token-posten
+         (83 % av AI-förbrukningen).
+
+         Två betydelser, ett ord, två ytor — och den tekniska menyn är den
+         minst intressanta av dem (138 rader utan körhistorik).
+
+         Vi byter namn på menyvalet, inte på modellen. `base.menu_automation`
+         ägs av Odoo (base/views/base_menus.xml) men `name` är ett vanligt
+         fält — en `record` med samma xmlid uppdaterar det utan att röra
+         strukturen. Det gör bytet överlevande över Odoo-uppgraderingar så
+         länge xmlid:n finns kvar.
+    -->
+    <record id="base.menu_automation" model="ir.ui.menu">
+        <field name="name">Schemalagda jobb (Odoo)</field>
+    </record>
+
+    <!-- Automation Rules är den enda posten i menyn som är händelsestyrd
+         ("när X ändras, gör Y") — inte schemalagd. Namnet ska säga det. -->
+    <record id="base_automation.menu_base_automation_form" model="ir.ui.menu">
+        <field name="name">Regler vid ändring</field>
+    </record>
+</odoo>
