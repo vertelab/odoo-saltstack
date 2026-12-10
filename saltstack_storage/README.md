@@ -148,6 +148,29 @@ over a day). Three triggers, one run path:
 cheap artefacts (LXD, PostgreSQL, filestore) are refreshed at every minion
 sync anyway.
 
+### What the two tasks report
+
+Both return the `cron_tick` run-result contract
+(`{'result': {...}, 'metrics': {...}, 'objects': [...]}`), so a run shows
+real counters in the run log instead of an opaque dict.
+
+| Task | `result` | `metrics` | `objects` |
+|---|---|---|---|
+| `storage_collect` | `count` = minions measured, `failed` = number that raised, `remaining` = minions after the cursor | `cursor` = where the sweep stopped | one row per minion: `salt.minion`, `role='updated'` with the measurement time in `detail`, or `role='failed'` with the error text |
+| `borg_archive_cache` | `count` = archives measured this run, `remaining` = archives still uncached, `failed` = hosts that raised | `borg_host`, `hosts` | — |
+
+```python
+# storage_collect, 21 minions measured before the budget ran out
+{'result': {'count': 21, 'failed': 0, 'remaining': 143,
+            'summary': '21 measured, 0 failed, 143 remaining'},
+ 'metrics': {'cursor': 'tahr'},
+ 'objects': [{'model': 'salt.minion', 'id': 42, 'role': 'updated',
+              'detail': '28.6 s'}, ...]}
+```
+
+`remaining` is left **out** of the borg result when the host listing failed —
+an unknown remainder is not zero.
+
 ## The decoy-PostgreSQL trap
 
 A machine can run a local PostgreSQL with stale data while Odoo talks to a

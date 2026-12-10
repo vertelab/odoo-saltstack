@@ -4,6 +4,8 @@
 Run with: checkmodule -d <db> -m saltstack_storage -t
 """
 
+from unittest.mock import patch
+
 from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase, tagged
 
@@ -210,7 +212,135 @@ class TestStorageMeasurement(TransactionCase):
         task = self.env['cron.task'].search(
             [('technical_name', '=', 'storage_collect')], limit=1)
         result = task._run()
-        self.assertIn('measured', result)
+        self.assertIn('result', result)
+        self.assertIn('count', result['result'])
+
+    # ── 3.1–3.3 / 4.1 run result contract ────────────────────────────────
+
+    def _collect(self, minions, failing=(), budget=None):
+        """Run `_cron_collect_all` against `minions` only.
+
+        `failing` names the minions whose measurement raises. The sweep
+        selects `salt.minion` itself, so the test narrows that selection to
+        the minions it created — otherwise the shared `setUp` minion and any
+        other test's minions join the sweep. The measurement is stubbed per
+        minion; the stub is patched on `salt.minion` because it is a method
+        the test itself replaces.
+        """
+        measured = {
+            minion.name: self.Measurement._upsert(
+                minion, 'lxd_container', '/', GB)
+            for minion in minions
+        }
+        self._sweep_minion_ids = set(minions.ids)
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param('saltstack_storage.collect_cursor', '')
+        params.set_param('saltstack_storage.storage_collect_budget_seconds',
+                         str(budget if budget is not None else 600))
+
+        # Bound before the patch below replaces `search` on the class.
+        original_search = type(self.Minion).search
+
+        def fake_collect(minion, write_odoo_stats=True):
+            if minion.name in failing:
+                raise RuntimeError('unreachable')
+            return measured[minion.name]
+
+        def scoped_search(model_self, domain, *args, **kwargs):
+            """The real `search`, restricted to the test's own minions."""
+            domain = [term for term in domain
+                      if term != ('active', '=', True)]
+            return self.Minion.browse(
+                [minion_id for minion_id
+                 in original_search(model_self, domain, *args, **kwargs).ids
+                 if minion_id in self._sweep_minion_ids])
+
+        with patch.object(type(self.Minion), '_collect_storage_measurements',
+                          fake_collect), \
+                patch.object(type(self.Minion), 'search', scoped_search):
+            return self.Measurement._cron_collect_all()
+
+    def test_collect_reports_one_object_row_per_minion(self):
+        """21 measured minions give 21 object rows with role='updated'."""
+        minions = self.Minion.browse()
+        for index in range(21):
+            minions |= self.Minion.create(
+                {'name': 'storage-sweep-%02d' % index})
+        result = self._collect(minions)
+        self.assertEqual(result['result']['count'], 21)
+        self.assertEqual(len(result['objects']), 21)
+        self.assertTrue(all(row['role'] == 'updated'
+                            for row in result['objects']))
+        self.assertEqual({row['id'] for row in result['objects']},
+                         set(minions.ids))
+        # The detail is the measurement time, e.g. "28.6 s".
+        self.assertRegex(result['objects'][0]['detail'], r'^\d+\.\d s$')
+
+    def test_collect_marks_a_failing_minion(self):
+        """A minion that raises gets role='failed'; the rest are measured."""
+        ok_one = self.Minion.create({'name': 'storage-sweep-ok-a'})
+        bad = self.Minion.create({'name': 'storage-sweep-bad'})
+        ok_two = self.Minion.create({'name': 'storage-sweep-ok-b'})
+        result = self._collect(ok_one | bad | ok_two, failing={bad.name})
+        self.assertEqual(result['result']['count'], 2)
+        self.assertEqual(result['result']['failed'], 1)
+        rows = {row['id']: row for row in result['objects']}
+        self.assertEqual(rows[bad.id]['role'], 'failed')
+        self.assertIn('unreachable', rows[bad.id]['detail'])
+        self.assertEqual(rows[ok_one.id]['role'], 'updated')
+        self.assertEqual(rows[ok_two.id]['role'], 'updated')
+
+    def test_collect_reports_remaining_and_resets_the_cursor(self):
+        """`remaining` matches the unmeasured minions; a finished sweep is 0."""
+        first = self.Minion.create({'name': 'storage-sweep-a'})
+        second = self.Minion.create({'name': 'storage-sweep-b'})
+        params = self.env['ir.config_parameter'].sudo()
+
+        # A zero budget stops the sweep before the first minion: nothing is
+        # measured. `remaining` is counted against the whole active fleet
+        # (the sweep's own `search_count`), so it is never less than the two
+        # minions this test created.
+        result = self._collect(first | second, budget=0)
+        self.assertEqual(result['result']['count'], 0)
+        self.assertGreaterEqual(result['result']['remaining'], 2)
+        self.assertEqual(result['objects'], [])
+
+        # Budget back to normal: the sweep finishes and the cursor lands on
+        # the last minion it measured. `remaining` counts the whole active
+        # fleet, so it is only zero when `b` is the last minion there is.
+        result = self._collect(first | second)
+        self.assertGreaterEqual(result['result']['count'], 2)
+        self.assertEqual(result['metrics']['cursor'], second.name)
+        if result['result']['remaining'] == 0:
+            self.assertEqual(
+                params.get_param('saltstack_storage.collect_cursor'), '')
+        else:
+            self.assertEqual(
+                params.get_param('saltstack_storage.collect_cursor'),
+                second.name)
+
+    def test_borg_cache_reports_count_and_remaining(self):
+        """40 measured of 1240 archives gives count=40 and remaining=1200."""
+        cache_payload = {
+            'borg_cache': [{
+                'host': 'tull1',
+                'measured_archives': 1200,
+                'archives_total': 1240,
+                'measured_now': 40,
+                'subjects': 30,
+                'generated': '2026-12-10T00:00:00',
+            }],
+        }
+        with patch('odoo.addons.saltstack.models.salt_api.'
+                   'SaltstackApi.salt_call',
+                   side_effect=[
+                       {'return': [{'tull1': 'fors\n'}]},
+                       {'return': [{'tull1': cache_payload}]},
+                   ]):
+            result = self.Measurement._cron_borg_archive_cache()
+        self.assertEqual(result['result']['count'], 40)
+        self.assertEqual(result['result']['remaining'], 40)  # 1240 - 1200
+        self.assertEqual(result['result']['failed'], 0)
 
     def test_cron_collect_isolates_failures(self):
         """One unreachable minion must not stop the fleet.

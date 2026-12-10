@@ -392,6 +392,11 @@ class StorageMeasurement(models.Model):
         Runs BEFORE `storage_collect` (sequence 25 vs 30) so the collection
         reads a warm cache. Measures a bounded number of NEW archives per
         run — in steady state that is a handful per week.
+
+        Returns the `cron_tick` run-result contract (design D5): `count` is
+        the archives measured in this run, `remaining` those still uncached.
+        When the host listing fails, `failed` is 1 and `remaining` is left
+        out — an unknown remainder is not zero.
         """
         borg_host = self.env['ir.config_parameter'].sudo().get_param(
             'saltstack_storage.borg_host', '') or 'tull1'
@@ -401,6 +406,8 @@ class StorageMeasurement(models.Model):
 
         # Every LXD host that has a Borg repository on the backup host.
         results, failed = [], []
+        measured = 0
+        remaining = 0
         try:
             raw = api.salt_call('local', borg_host, 'cmd.run',
                                 'ls /srv/borgbackup/lxd 2>/dev/null',
@@ -409,7 +416,13 @@ class StorageMeasurement(models.Model):
                           .get('return', [{}])[0].get(borg_host, '') or '')
         except Exception as exc:  # noqa: BLE001
             _logger.warning('Borg host listing failed: %s', exc)
-            return {'failed': [str(exc)]}
+            # No listing means no knowledge of the archive set — `remaining`
+            # is left out rather than claiming "nothing left to measure".
+            return {
+                'result': {'failed': 1, 'summary': 'borg host listing failed'},
+                'metrics': {'borg_host': borg_host,
+                            'error': str(exc)},
+            }
 
         for lxd_host in [h.strip() for h in listing.splitlines() if h.strip()]:
             try:
@@ -418,14 +431,39 @@ class StorageMeasurement(models.Model):
                                     lxd_host, budget, timeout=7200)
                 res = json.loads(raw) if isinstance(raw, str) else raw
                 payload = (res.get('return') or [{}])[0].get(borg_host) or {}
-                results.append(payload.get('borg_cache') or {})
+                cache = payload.get('borg_cache') or {}
+                # The Salt module returns `borg_cache` as a one-element list
+                # (see `_modules/storage.py`); accept both shapes.
+                if isinstance(cache, list):
+                    cache = cache[0] if cache else {}
+                results.append(cache)
+                measured += int(cache.get('measured_now') or 0)
+                # Archives already in the cache are never measured again, so
+                # what is left is the archive set minus the cache.
+                remaining += max(
+                    0, int(cache.get('archives_total') or 0)
+                    - int(cache.get('measured_archives') or 0))
             except Exception as exc:  # noqa: BLE001
                 self.env.invalidate_all()
                 _logger.warning('Borg cache failed for %s: %s', lxd_host, exc)
                 failed.append('%s: %s' % (lxd_host, exc))
         _logger.info('Borg archive cache: %s hosts, %s failed',
                      len(results), len(failed))
-        return {'hosts': results, 'failed': failed}
+        # `cron_tick` run-result contract (design D5): `count` is the archives
+        # measured in this run, `remaining` those still uncached.
+        return {
+            'result': {
+                'count': measured,
+                'failed': len(failed),
+                'remaining': remaining,
+                'summary': '%d archives measured, %d remaining' % (
+                    measured, remaining),
+            },
+            'metrics': {
+                'borg_host': borg_host,
+                'hosts': len(results),
+            },
+        }
 
     @api.model
     def _cron_collect_all(self):
@@ -502,6 +540,7 @@ class StorageMeasurement(models.Model):
                 [('active', '=', True)], order='name')
 
         done, failed = 0, []
+        objects = []
         last_name = cursor
         started = time.monotonic()
         for minion in minions:
@@ -512,6 +551,7 @@ class StorageMeasurement(models.Model):
                     'minions — fortsätter från %r nästa körning',
                     budget, done, last_name)
                 break
+            minion_started = time.monotonic()
             try:
                 with self.env.cr.savepoint():
                     self.env.cr.execute("SET LOCAL lock_timeout = '2s'")
@@ -519,6 +559,11 @@ class StorageMeasurement(models.Model):
                         write_odoo_stats=False)
                 done += 1
                 last_name = minion.name
+                objects.append({
+                    'model': 'salt.minion', 'id': minion.id,
+                    'role': 'updated',
+                    'detail': '%.1f s' % (time.monotonic() - minion_started),
+                })
             except Exception as exc:  # noqa: BLE001 — isolate per minion
                 # `invalidate_model()`, NOT `invalidate_all()`: the latter
                 # flushes every pending write in the transaction and, when
@@ -529,7 +574,12 @@ class StorageMeasurement(models.Model):
                 self.env['saltstack.storage.measurement'].invalidate_model()
                 _logger.warning(
                     'Storage collection failed for %s: %s', minion.name, exc)
-                failed.append('%s: %s' % (minion.name, exc))
+                failure = '%s: %s' % (minion.name, exc)
+                failed.append(failure)
+                objects.append({
+                    'model': 'salt.minion', 'id': minion.id,
+                    'role': 'failed', 'detail': failure,
+                })
                 # Även ett misslyckat försök flyttar cursorn: annars står
                 # svepet still på en permanent trasig värd för evigt.
                 last_name = minion.name
@@ -546,9 +596,18 @@ class StorageMeasurement(models.Model):
             'Storage collection: %s minions measured, %s failed, %s '
             'remaining%s', done, len(failed), remaining,
             '' if remaining else ' (klart — cursorn nollställd)')
+        # `cron_tick` run-result contract (design D3/D4): one object row per
+        # minion the run touched — that is the list a technician wants
+        # ("which minions did this sweep measure?"). The cursor is kept in
+        # `metrics` so a sweep can be followed across runs.
         return {
-            'measured': done,
-            'failed': failed,
-            'remaining': remaining,
-            'cursor': last_name,
+            'result': {
+                'count': done,
+                'failed': len(failed),
+                'remaining': remaining,
+                'summary': '%d measured, %d failed, %d remaining' % (
+                    done, len(failed), remaining),
+            },
+            'metrics': {'cursor': last_name},
+            'objects': objects,
         }

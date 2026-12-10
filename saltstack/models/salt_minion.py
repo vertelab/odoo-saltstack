@@ -2366,10 +2366,18 @@ fi
         short. The field is normally maintained by saltstack.alert on
         create/resolve; this job corrects drift and covers the first run after
         an upgrade.
+
+        Returns the `cron_tick` run-result contract: `count` is the number of
+        minions whose counter was recomputed.
         """
         minions = self.search([('active', '=', True)])
         minions._update_open_alert_count()
-        return {'minions': len(minions)}
+        return {
+            'result': {
+                'count': len(minions),
+                'summary': '%d minions' % len(minions),
+            },
+        }
 
     def action_cron_check_sync_age(self):
         """Vakt: har registret uppdaterats nyligen? (T/12492, T/51526)
@@ -2473,16 +2481,55 @@ fi
         """Scheduled sync: refresh minions and pillars from Salt Master.
 
         Called by the sync cron job. Idempotent.
+
+        Returns the `cron_tick` run-result contract (design D1/D2):
+
+            count    minions the sync touched (created + updated)
+            failed   1 when either sync failed, 0 otherwise
+            metrics  the pillar count, plus the error text on failure
+
+        No object rows: 164 minions an hour is volume without value — the
+        fleet is not a list anyone clicks through.
+
+        `action_sync_all_minions` returns `{'error': ...}` when every retry
+        failed. That is reported as `failed: 1` with no `count`: a sync that
+        could not be carried out must not look like a sync of zero minions.
         """
         minion_result = self.action_sync_all_minions()
         try:
             pillar_result = self.env['salt.pillar'].action_sync_from_salt()
         except Exception as e:
             pillar_result = {'error': str(e)}
-        return {
-            'minions': minion_result,
-            'pillars': pillar_result,
-        }
+
+        minions_synced = 0
+        minion_error = None
+        if isinstance(minion_result, dict):
+            minion_error = minion_result.get('error')
+            if not minion_error:
+                minions_synced = (minion_result.get('created', 0)
+                                  + minion_result.get('updated', 0))
+
+        pillars_synced = 0
+        pillar_error = None
+        if isinstance(pillar_result, dict):
+            pillar_error = pillar_result.get('error')
+            if not pillar_error:
+                pillars_synced = (pillar_result.get('created', 0)
+                                  + pillar_result.get('updated', 0))
+
+        result = {}
+        if not minion_error:
+            result['count'] = minions_synced
+        result['failed'] = 1 if (minion_error or pillar_error) else 0
+        result['summary'] = '%d minions, %d pillars' % (
+            minions_synced, pillars_synced)
+
+        metrics = {'pillars': pillars_synced}
+        if minion_error:
+            metrics['minion_sync_error'] = str(minion_error)
+        if pillar_error:
+            metrics['pillar_sync_error'] = str(pillar_error)
+        return {'result': result, 'metrics': metrics}
 
     # ── Fault Injection (server actions) ────────────────────────────────
 

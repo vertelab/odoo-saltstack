@@ -127,6 +127,40 @@ av motorn i `cron_tick`. Tre triggers, en körväg: tick-cronen, webhooken
 | Auto-resolve driftslarm | `alert_auto_resolve` | `min` (5 min) | Tidsokänsligt (7/14-dygn + live Zabbix) |
 | AI-diagnos (i `saltstack_ai`) | `salt_alert_diagnosis` | `min` + webhook | Webhooken är primär väg, cron är säkerhetslina |
 
+### Vad jobben rapporterar
+
+Varje jobb returnerar `cron_tick`-kontraktet
+(`{'result': {...}, 'metrics': {...}, 'objects': [...]}`), så körningen får
+riktiga räknare i körningsloggen i stället för en ogenomtränglig dict. Se
+`cron-task-result-contract` i `cron_tick`.
+
+| Jobb | `result` | `metrics` |
+|---|---|---|
+| `minion_sync` | `count` = antal synkade minions (skapade + uppdaterade), `failed` = 1 om pillar-synken kastade, `summary` = `"164 minions, 412 pillars"` | `pillars` = antal synkade pillar-nycklar; `pillar_sync_error` / `minion_sync_error` vid fel |
+| `alert_count_backfill` | `count` = antal aktiva minions vars räknare räknades om | — |
+| `alert_auto_resolve` | `count` = antal stängda larm | `zabbix_recovered`, `stale_info`, `stale_dupes` — var för sig |
+
+`minion_sync` loggar **inga** objekt-rader: 164 minions i timmen är volym
+utan värde. En synk som föll på alla tre försöken rapporterar **inget**
+`count` (bara `failed: 1`) — en misslyckad synk får inte se ut som en synk av
+noll minions.
+
+```python
+# minion_sync, lyckad synk av 164 minions och 412 pillars
+{'result': {'count': 164, 'failed': 0,
+            'summary': '164 minions, 412 pillars'},
+ 'metrics': {'pillars': 412}}
+
+# minion_sync, pillar-synken kastade — minion-antalet är kvar
+{'result': {'count': 164, 'failed': 1,
+            'summary': '164 minions, 0 pillars'},
+ 'metrics': {'pillars': 0, 'pillar_sync_error': 'No pillar data from minions'}}
+
+# alert_auto_resolve, 3 Zabbix-återhämtningar + 2 gamla info-larm
+{'result': {'count': 5, 'summary': '5 alerts resolved'},
+ 'metrics': {'zabbix_recovered': 3, 'stale_info': 2, 'stale_dupes': 0}}
+```
+
 ### Två jobb ligger medvetet kvar i `ir.cron`
 
 | Jobb | Varför |

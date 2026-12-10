@@ -540,8 +540,10 @@ class SaltAlert(models.Model):
         fortfarande var aktiva (regel 3: 117, regel 2: 50, regel 1: 1).
         Kan Zabbix inte frågas stängs ingenting.
 
-        Idempotent. Returns a stats dict (inkl. `kept_alive` = antal som
-        bevarades för att Zabbix fortfarande har problemet).
+        Idempotent. Returns the `cron_tick` run-result contract: `count` is
+        the number of alerts resolved, `metrics` carries the three categories
+        (inkl. `kept_alive` = antal som bevarades för att Zabbix fortfarande
+        har problemet).
         """
         from datetime import timedelta
         now = fields.Datetime.now()
@@ -688,4 +690,13 @@ class SaltAlert(models.Model):
             if minions:
                 minions._update_open_alert_count()
             _logger.info("Auto-resolve: %s alerts resolved (%s)", resolved, stats)
-        return {"resolved": resolved, **stats}
+        # `cron_tick` run-result contract: the three categories stay separate
+        # in `metrics` (that is what an operator wants to see), the sum is the
+        # count. `failed` is left out — a locked row is skipped, not failed.
+        return {
+            'result': {
+                'count': resolved,
+                'summary': '%d alerts resolved' % resolved,
+            },
+            'metrics': dict(stats),
+        }
