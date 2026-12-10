@@ -2409,8 +2409,23 @@ fi
         newest_sync = newest.last_sync if newest else False
 
         if newest_sync and newest_sync >= cutoff:
+            # Registret ar farskt igen - stang ett tidigare larm. Utan detta
+            # stannar larmet kvar for alltid nar val synken kommer igang
+            # (matt 2026-12-10: larm 24536 lag kvar som olast efter att
+            # synken borjat fungera). Samma monster som auto-resolve.
+            stale_alerts = self.env['saltstack.alert'].search([
+                ('resolved', '=', False),
+                ('normalized_trigger', '=',
+                 'minion-registret har inte uppdaterats'),
+            ])
+            if stale_alerts:
+                stale_alerts.write({'resolved': True})
+                _logger.info(
+                    'Registret ar farskt igen - stangde %s alderslarm',
+                    len(stale_alerts))
             return {'stale': False, 'newest_sync': str(newest_sync),
-                    'threshold_hours': hours}
+                    'threshold_hours': hours,
+                    'resolved_alerts': len(stale_alerts)}
 
         # Avvikelse: registret är äldre än 2x intervallet.
         trigger = 'Minion-registret har inte uppdaterats'
