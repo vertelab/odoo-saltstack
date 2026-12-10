@@ -107,8 +107,12 @@ class SaltLogController(http.Controller):
         # Display labels + order. Order is deliberate: the sources that
         # fail most often come first, so the eye lands there.
         labels = dict(RunLog._fields['source'].selection)
+        # T/51526 (2026-12-10): 'automation' tillagd. Utan den syns
+        # automation-posten aldrig i Dagens drift — endpointen bygger listan
+        # ur `order`, inte ur selectionen.
         order = ['restic', 'lxd-backup', 'kvm', 'dirvish', 'github-backup',
-                 'wazuh', 'zabbix', 'odoosa', 'salt', 'manual', 'other']
+                 'wazuh', 'zabbix', 'odoosa', 'salt', 'automation',
+                 'manual', 'other']
 
         sources = []
         for src in order:

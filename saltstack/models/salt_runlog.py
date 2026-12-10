@@ -61,11 +61,17 @@ class SaltRunlog(models.Model):
         ('kvm', 'KVM-backup'),
         ('github-backup', 'GitHub-backup'),
         ('clicktest', 'ClickTest'),
+        ('token', 'Token-åtgång'),
         ('image-build', 'Golden images'),
         ('salt', 'Salt'),
         ('zabbix', 'Zabbix'),
         ('wazuh', 'Wazuh'),
         ('daily', 'Dagens drift'),
+        # T/51526 (2026-12-10): de schemalagda jobben — fem motorer, en post.
+        # FÄLLAN: ett okänt source-värde skrivs TYST om till 'other', så en
+        # ny källa måste läggas till här innan publicisten tas i drift —
+        # annars blir posten ofiltrerbar utan att någon märker det.
+        ('automation', 'Automation'),
         ('manual', 'Manual action'),
         ('other', 'Other'),
     ], string='Source', default='other',
