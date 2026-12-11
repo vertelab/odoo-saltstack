@@ -704,20 +704,69 @@ class SaltAlert(models.Model):
             message_type='notification',
         )
 
-    def _post_diagnosis_result(self, result, action_taken):
-        """Post diagnosis result + action taken as chatter on the alert record."""
-        self.ensure_one()
+    @api.model
+    def _diagnosis_markdown_to_html(self, text):
+        """Render the AI diagnosis as readable HTML for the chatter.
+
+        VARFOR (2026-12-11, T/12492): diagnosen skrevs tidigare som
+        `<pre>{html_escape(result)}</pre>`. Det gjorde Markdown till rå text
+        inne i en fastbreddsruta — tabeller, rubriker och listor kollapsade
+        till en enda oläslig vägg. Beställaren kunde inte läsa sina egna
+        larm, vilket gör hela diagnosfunktionen värdelös.
+
+        Nu konverteras Markdown till riktig HTML (rubriker, listor, tabeller,
+        kod). Escaping sker FORE conversion, så LLM:ens egen HTML kan aldrig
+        injiceras — `markdown` får bara text, och allt den inte tolkar blir
+        ofarlig text.
+
+        Faller tillbaka på `<pre>` om `markdown` saknas — en oläslig diagnos
+        är bättre än ingen diagnos, men vi loggar det.
+        """
+        if not text:
+            return ''
         from markupsafe import escape as html_escape
-        msg = f'<b>Diagnos klar</b>'
+        safe_text = str(html_escape(text))
+        try:
+            import markdown as _md
+            return _md.markdown(
+                safe_text,
+                extensions=['tables', 'fenced_code', 'sane_lists'],
+                output_format='html',
+            )
+        except Exception:  # noqa: BLE001 — chatter must never break a run
+            _logger.warning(
+                'Kunde inte konvertera diagnosen till HTML — visar råtext',
+                exc_info=True)
+            return '<pre>%s</pre>' % safe_text
+
+    def _post_diagnosis_result(self, result, action_taken):
+        """Post diagnosis result + action taken as chatter on the alert record.
+
+        Diagnosen renderas som HTML (se `_diagnosis_markdown_to_html`) så
+        tabeller och listor blir läsbara. `message_post` escapar HTML, så
+        `body` byggs som markup och skickas via `message_post` — Odoo
+        bevarar markupen när den kommer från `markupsafe.Markup`.
+        """
+        self.ensure_one()
+        from markupsafe import Markup, escape as html_escape
+
+        parts = [Markup('<p><b>🔍 Diagnos klar</b></p>')]
         if action_taken:
-            msg += f'<br/>🔧 <b>Åtgärd:</b> {action_taken}'
+            parts.append(Markup('<p><b>🔧 Åtgärd:</b> %s</p>')
+                         % html_escape(action_taken))
         if result:
-            excerpt = result[:3000] if len(result) > 3000 else result
-            # Escape resultatet så LLM:ens HTML/markdown visas som TEXT (inte
-            # renderas rå) — förhindrar "html i klartext" och injektion.
-            msg += f'<br/><pre>{html_escape(excerpt)}</pre>'
-        self.message_post(body=msg, message_type='notification',
-                          subtype_xmlid='mail.mt_note')
+            excerpt = result[:6000] if len(result) > 6000 else result
+            body_html = self._diagnosis_markdown_to_html(excerpt)
+            parts.append(Markup(body_html))
+            if len(result) > 6000:
+                parts.append(Markup(
+                    '<p><em>… diagnosen är avkortad (%d tecken). Hela '
+                    'texten finns på larmets Diagnos-flik.</em></p>')
+                    % len(result))
+        self.message_post(
+            body=Markup('').join(parts),
+            message_type='comment',
+            subtype_xmlid='mail.mt_note')
 
     def _post_minion_chatter(self, result):
         """Post a summary of the alert + diagnosis on the related minion record.

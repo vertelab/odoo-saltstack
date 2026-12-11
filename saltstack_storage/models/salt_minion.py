@@ -167,6 +167,50 @@ class SaltMinion(models.Model):
 
     # ── Collection ────────────────────────────────────────────────────────
 
+    def _resolve_lxd_host(self, api):
+        """Which LXD host owns this container? None when unknown.
+
+        Priority:
+          1. The cached `lxd_host`, but ONLY when it is not this minion's own
+             name. The grain `host` is the container's own name for every
+             container, so a stale `lxd_host == name` means "never resolved".
+          2. The IP-keyed container map (`_lxd_container_map`), which is the
+             only source that survives name collisions between hosts.
+
+        Returns None rather than guessing: asking the wrong host for a
+        container it does not own returns `NONE` silently, and a wrong
+        footprint is worse than a missing one.
+        """
+        self.ensure_one()
+        if not self.is_container:
+            return None
+        candidates = [h for h in (self.lxd_host, self.host_machine)
+                      if h and h != self.name]
+        ip = (self.private_ip or '').strip()
+        if ip:
+            try:
+                cmap, _hosts = self._lxd_container_map(api)
+                mapped = cmap.get(ip)
+                if mapped:
+                    # Cache it so the next run does not need the map.
+                    #
+                    # SKRIV INTE HÄR (mätt 2026-12-11): `storage_collect`
+                    # sveper 160+ minioner i EN transaktion, och `minion_sync`
+                    # håller radlås på `salt_minion` i 120-320 s. Att skriva
+                    # `self.lxd_host` inuti svepet gav
+                    # `could not serialize access due to concurrent update`
+                    # för varje minion — hela mätningen rullades tillbaka och
+                    # `lxd_container` förblev tom trots att den MÄTTES.
+                    #
+                    # Cachen sätts i stället av `minion_sync` (som äger raden)
+                    # via `_resolve_lxd_host` i sync-kontexten. Här returnerar
+                    # vi bara värdet.
+                    return mapped
+            except Exception as exc:  # noqa: BLE001 — fall back to cache
+                _logger.warning(
+                    'Kunde inte slå upp LXD-värd för %s: %s', self.name, exc)
+        return candidates[0] if candidates else None
+
     def _collect_storage_measurements(self, write_odoo_stats=True):
         """Measure every artefact for this minion.
 
@@ -194,6 +238,24 @@ class SaltMinion(models.Model):
         api = self.env['saltstack.api']
         container = self.name
 
+        # LXD-CONTAINERNS EGEN STORLEK MÄTS PÅ VÄRDEN, INTE HÄR (T/12492,
+        # 2026-12-11).
+        #
+        # `storage.info` kör `lxc exec <container> du -sbx /` — men `lxc exec`
+        # kräver att man står PÅ LXD-värden. Anropad på containern själv
+        # returnerar den tom `lxd_container`, vilket är varför artefakten
+        # aldrig har funnits i registret (0 rader sedan starten).
+        #
+        # Kanban-kortet visar `measurement_primary_gb` = container + databas
+        # + filestore. Utan containerdelen visas bara databas + filestore —
+        # siffran är då systematiskt för låg, och det är precis vad
+        # beställaren ser som "tomt/ofullständigt".
+        #
+        # Mätningen sker därför i två steg: containern svarar för
+        # postgres_db/filestore_s3/odoo_stats, LXD-värden för containerns
+        # eget fotavtryck. Samma uppdelning som `_measure_storage()` i
+        # basmodulen redan gör — men den vägen anropas bara av knappen, inte
+        # av cron.
         archive_stats = int(self.env['ir.config_parameter'].sudo().get_param(
             'saltstack_storage.borg_archive_stats', '1') or 1)
         try:
@@ -228,6 +290,53 @@ class SaltMinion(models.Model):
             _logger.warning(
                 'storage.info for %s returned %r', self.name, payload)
             return ['storage.info: unexpected payload']
+
+        # ── Containerns eget fotavtryck — mäts på LXD-värden ──────────
+        #
+        # VARFÖR HÄR OCH INTE I `storage.info` (T/12492, 2026-12-11):
+        # `storage.info` kör `lxc exec <c> du -sbx /`, vilket kräver att man
+        # STÅR PÅ LXD-värden. Anropad på containern själv returnerar den tom
+        # `lxd_container` — därför har artefakten aldrig funnits i registret
+        # (0 rader sedan starten).
+        #
+        # FÄLLAN: grainet `host` är containerns EGET namn, inte LXD-värden.
+        # `account` har host='account'. `lxd_host` är bara satt för 63 av 117
+        # containrar (där `_measure_lxd` råkade hitta dem via IP). Att lita på
+        # `lxd_host or host_machine` hade frågat containern om sig själv och
+        # fått `NONE` — tyst, varje gång.
+        #
+        # Rätt källa är `_lxd_container_map()`: en `lxc list` per LXD-värd,
+        # keyed på IP (containernamn kolliderar mellan värdar —
+        # `ledningssystem` finns på både fors och ring). Vi matchar på
+        # `private_ip`, som synken fyller från grains.
+        if self.is_container and not payload.get('lxd_container'):
+            lxd_host = self._resolve_lxd_host(api)
+            if lxd_host:
+                try:
+                    host_raw = api.salt_call(
+                        'local', lxd_host, 'storage.info',
+                        self.name, archive_stats, self.name,
+                        timeout=timeout_s)
+                    host_res = (json.loads(host_raw)
+                                if isinstance(host_raw, str) else host_raw)
+                    host_payload = ((host_res.get('return') or [{}])[0]
+                                    .get(lxd_host) or {})
+                    rows = host_payload.get('lxd_container') or []
+                    if rows:
+                        payload['lxd_container'] = rows
+                        _logger.info(
+                            'storage.info: containerns fotavtryck mätt på %s '
+                            'för %s (%s byte)', lxd_host, self.name,
+                            rows[0].get('bytes_used'))
+                    else:
+                        _logger.info(
+                            'storage.info: %s finns inte som container på %s '
+                            '(IP %s) — hoppar över fotavtrycket',
+                            self.name, lxd_host, self.private_ip)
+                except Exception as exc:  # noqa: BLE001 — ett artefakt
+                    _logger.warning(
+                        'storage.info för containerns fotavtryck misslyckades '
+                        '(%s via %s): %s', self.name, lxd_host, exc)
 
         # Odoo key figures travel in the same payload. They are NOT storage
         # artefacts — they belong on the minion, where the Odoo tab reads
