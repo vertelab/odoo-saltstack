@@ -338,6 +338,71 @@ class SaltMinion(models.Model):
                         'storage.info för containerns fotavtryck misslyckades '
                         '(%s via %s): %s', self.name, lxd_host, exc)
 
+        # ── Borg: arkiven ligger på backup-värden, inte på minionen ────
+        #
+        # VARFOR (T/12492, 2026-12-11): `storage.info` körs på minionen, och
+        # där finns inga Borg-arkiv. Repot ägs av tull1, och arkiven är
+        # namngivna `<host>-<kind>-<namn>-<datum>`. Utan detta steg blev
+        # `backup`-fältet tomt på 159 av 161 minioner — kanban visade bara
+        # primärdata, och "Backup" och "Totalt" stod tomma.
+        #
+        # `_measure_storage()` i basmodulen har redan logiken, men den vägen
+        # anropas bara av knappen — inte av cron. Vi gör samma sak här:
+        # fråga backup-värden om arkiven och behåll dem som nämner den här
+        # minionen. `subject` innehåller containernamnet.
+        if not payload.get('borg_db') and not payload.get('borg_container'):
+            borg_host = self.env['ir.config_parameter'].sudo().get_param(
+                'saltstack_storage.borg_host', '') or 'tull1'
+            # ARKIVEN LIGGER INTE NÖDVÄNDIGT I DEN EGNA VÄRDENS REPO
+            # (mätt 2026-12-11). `fors`-repot innehåller bara arkiv från
+            # 2026-09-30; de nyare ligger i `strand`-repot trots att
+            # containrarna kör på fors. Att bara fråga den egna värden gav
+            # 0 träffar för 159 av 161 minioner.
+            #
+            # Vi frågar därför ALLA repon och behåller de arkiv vars
+            # `subject` nämner den här minionen. Det är billigt: listningen
+            # cachas per repo i `storage.borg`, och `archive_stats=0` gör
+            # att inga per-arkiv-mätningar körs (de tar 75-120 s styck).
+            #
+            # Repo-listan hämtas ur `saltstorage.borg_repos` om den finns,
+            # annars ur standarduppsättningen.
+            repos_raw = self.env['ir.config_parameter'].sudo().get_param(
+                'saltstorage.borg_repos', '')
+            repos = [r.strip() for r in repos_raw.split(',') if r.strip()]
+            if not repos:
+                repos = ['fors', 'strand', 'tull0', 'tull1']
+            # Den egna värden först — den träffar oftast.
+            owner = self._resolve_lxd_host(api) or self.name
+            if owner in repos:
+                repos = [owner] + [r for r in repos if r != owner]
+
+            if borg_host:
+                for repo in repos:
+                    try:
+                        borg_raw = api.salt_call(
+                            'local', borg_host, 'storage.borg', repo, 0,
+                            timeout=timeout_s)
+                        borg_res = (json.loads(borg_raw)
+                                    if isinstance(borg_raw, str) else borg_raw)
+                        borg_payload = ((borg_res.get('return') or [{}])[0]
+                                        .get(borg_host) or {})
+                        for key in ('borg_db', 'borg_container'):
+                            rows = borg_payload.get(key) or []
+                            mine = [r for r in rows
+                                    if self.name in (r.get('subject') or '')]
+                            if mine:
+                                payload.setdefault(key, []).extend(mine)
+                        if payload.get('borg_db') or payload.get(
+                                'borg_container'):
+                            _logger.info(
+                                'storage.info: %s Borg-arkiv hittade i '
+                                'repot %s', self.name, repo)
+                            break
+                    except Exception as exc:  # noqa: BLE001 — ett repo
+                        _logger.warning(
+                            'storage.info för Borg misslyckades (%s via %s/%s'
+                            '): %s', self.name, borg_host, repo, exc)
+
         # Odoo key figures travel in the same payload. They are NOT storage
         # artefacts — they belong on the minion, where the Odoo tab reads
         # them. Writing them here keeps one collection, two destinations —

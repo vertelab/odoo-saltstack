@@ -119,4 +119,55 @@
             </xpath>
         </field>
     </record>
+
+    <!-- ── Minion list: lagringskolumner ─────────────────────────────── -->
+    <!--
+         Listvyn ägs av saltstack och visade `storage_total_gb` ur den gamla
+         tabellen `salt.minion.storage`, som slutade fyllas 2026-10-22.
+         Mätningarna skrivs sedan dess till `saltstack.storage.measurement`
+         — men ingen brygga fanns, så kolumnen stod på 0 för 99 av 161
+         minioner medan 61 000 mätningar låg oanvända.
+
+         Här byts kolumnen mot de tre lagren. `optional="show"` på de två
+         sista: de är diagnostik, inte huvudinformation.
+
+         Två sanningar får aldrig döljas (samma princip som kortet):
+           - saknade artefakter → kolumnen "Saknas" varnar
+           - aldrig mätt        → "Mätt" är tomt, inte 0 GB
+    -->
+    <record id="view_salt_minion_list_storage" model="ir.ui.view">
+        <field name="name">salt.minion.list.storage</field>
+        <field name="model">salt.minion</field>
+        <field name="inherit_id" ref="saltstack.view_salt_minion_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='storage_total_gb']" position="replace">
+                <field name="measurement_primary_gb" string="Primärdata (GB)"
+                       sum="Primärdata"/>
+                <field name="measurement_backup_gb" string="Backup (GB)"
+                       sum="Backup"/>
+                <field name="measurement_total_gb" string="Totalt (GB)"
+                       sum="Totalt"/>
+                <field name="storage_missing_count" string="Saknas"
+                       decoration-warning="storage_missing_count &gt; 0"
+                       optional="show"/>
+                <field name="storage_measured_at" string="Mätt"
+                       optional="show"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- ── Minion search: filter på mätning, inte på gamla rader ─────── -->
+    <record id="view_salt_minion_search_storage" model="ir.ui.view">
+        <field name="name">salt.minion.search.storage</field>
+        <field name="model">salt.minion</field>
+        <field name="inherit_id" ref="saltstack.view_salt_minion_search"/>
+        <field name="arch" type="xml">
+            <!-- "Har lagringsmätning" pekade på den gamla tabellen -->
+            <xpath expr="//filter[@name='has_storage']" position="attributes">
+                <attribute name="domain">[('storage_measurement_ids', '!=', False)]</attribute>
+            </xpath>
+            <xpath expr="//filter[@name='has_storage']" position="after">
+            </xpath>
+        </field>
+    </record>
 </odoo>

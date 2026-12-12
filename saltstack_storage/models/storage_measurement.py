@@ -544,6 +544,18 @@ class StorageMeasurement(models.Model):
         last_name = cursor
         started = time.monotonic()
         for minion in minions:
+            # HOPPA OVER OFFLINE-MINIONER (T/12492, 2026-12-12).
+            # storage.info mot en minion som inte svarar kostar HELA
+            # timeouten (180 s). Matt: 7-9 minioner per 900 s-budget.
+            age_h = (
+                (fields.Datetime.now() - minion.last_seen).total_seconds()
+                / 3600.0 if minion.last_seen else 9999.0)
+            if age_h > 2.0:
+                last_name = minion.name
+                _logger.info(
+                    'Storage collection: hoppar over %s (offline, last_seen '
+                    '%.1f h sedan)', minion.name, age_h)
+                continue
             if time.monotonic() - started >= budget:
                 # Budgeten slut: spara cursorn och fortsätt nästa gång.
                 _logger.info(
