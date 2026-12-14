@@ -72,6 +72,10 @@ class SaltRunlog(models.Model):
         # ny källa måste läggas till här innan publicisten tas i drift —
         # annars blir posten ofiltrerbar utan att någon märker det.
         ('automation', 'Automation'),
+        # T/51571 (2026-12-14): täckningsloggen — lootar BAKVÄGEN (vad som
+        # finns, inte vad som backats). Eget source så den går att filtrera
+        # och så daily-översikten visar den som egen rad.
+        ('coverage', 'Täckning'),
         ('manual', 'Manual action'),
         ('other', 'Other'),
     ], string='Source', default='other',
