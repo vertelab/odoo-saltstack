@@ -241,7 +241,7 @@
                             </group>
                         </group>
                         <notebook>
-                            <page string="Storage">
+                            <page string="Storage" name="storage">
                                 <group>
                                     <group string="Summa">
                                         <field name="storage_primary_gb"/>

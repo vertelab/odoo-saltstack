@@ -29,6 +29,30 @@
                 </button>
             </xpath>
 
+            <!-- Storage-fliken: byt de gamla fälten mot mätningarna ──→
+                 Form-vyns "Summa" läste fortfarande storage_*_gb ur den
+                 gamla tabellen. Listvyn byttes 2026-12-12 men den här
+                 glömdes — därför visade t.ex. Matomo 0,00 trots att
+                 mätningen hade 5,52 + 14,22 = 19,74 GB. -->
+            <xpath expr="//page[@name='storage']//field[@name='storage_primary_gb']"
+                   position="replace">
+                <field name="measurement_primary_gb"/>
+            </xpath>
+            <xpath expr="//page[@name='storage']//field[@name='storage_backup_gb']"
+                   position="replace">
+                <field name="measurement_backup_gb"/>
+            </xpath>
+            <xpath expr="//page[@name='storage']//field[@name='storage_total_gb']"
+                   position="replace">
+                <field name="measurement_total_gb"/>
+            </xpath>
+            <xpath expr="//page[@name='storage']//field[@name='lxd_host']"
+                   position="after">
+                <field name="storage_measured_at"/>
+                <field name="storage_missing_count"
+                       decoration-warning="storage_missing_count &gt; 0"/>
+            </xpath>
+
             <!-- Odoo tab -->
             <xpath expr="//notebook" position="inside">
                 <page string="Odoo" name="odoo_storage"
