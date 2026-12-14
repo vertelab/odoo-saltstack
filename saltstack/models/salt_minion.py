@@ -1419,12 +1419,35 @@ fi
             if found:
                 live_hosts.append(host)
         if cmap:
-            self.env['ir.config_parameter'].set_param(param, json.dumps({
-                'ts': time.time(), 'map': cmap, 'hosts': live_hosts,
-            }))
-            # Keep the legacy host cache in sync (used elsewhere).
-            self.env['ir.config_parameter'].set_param(
-                'saltstorage.lxd_hosts', ','.join(live_hosts))
+            # CACHE-SKRIVNINGEN FÅR ALDRIG FÄLLA ETT SVEP (T/51562).
+            #
+            # `_lxd_container_map()` anropas inifrån storage_collect:s
+            # savepoint (en per minion). `minion_sync` skriver samma
+            # parameter; kollisionen ger
+            #   "could not serialize access due to concurrent update"
+            # och aborterar HELA transaktionen — mätt 2026-12-14:
+            # 7 measured, 10 failed, alla efterföljande minioner döda med
+            # "current transaction is aborted".
+            #
+            # Kartan är en cache. Vi lägger skrivningen i en egen savepoint
+            # och sväljer felet: den här körningen får kartan ändå, den är
+            # bara inte cachad till nästa gång. Samma princip som
+            # `write_odoo_stats=False` i svepet.
+            try:
+                with self.env.cr.savepoint():
+                    self.env.cr.execute("SET LOCAL lock_timeout = '2s'")
+                    self.env['ir.config_parameter'].set_param(
+                        param, json.dumps({
+                            'ts': time.time(), 'map': cmap,
+                            'hosts': live_hosts,
+                        }))
+                    # Keep the legacy host cache in sync (used elsewhere).
+                    self.env['ir.config_parameter'].set_param(
+                        'saltstorage.lxd_hosts', ','.join(live_hosts))
+            except Exception as exc:  # noqa: BLE001 — cache, not data
+                _logger.info(
+                    'LXD-kartans cache kunde inte sparas (%s) — kartan '
+                    'används ändå i denna körning', exc)
         _logger.info('LXD container map: %d containers on %d hosts (%s)',
                      len(cmap), len(live_hosts), ','.join(live_hosts))
         return cmap, live_hosts

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ── Schema för storage_collect (T/51562) ──────────────────────────
+         `cron_storage_collect.xml` är noupdate="1", så en ändrad
+         sequence/cadence där slår ALDRIG igenom på en redan installerad
+         databas. Två försök med samma xmlid gjorde ingenting: Odoo hoppar
+         över noupdate-poster helt, även när fälten skiljer sig.
+
+         Lösningen är en EGEN post med eget xmlid som pekar ut uppgiften via
+         en domain i stället för att återanvända samma id. Den skrivs vid
+         varje uppgradering.
+    -->
+    <function model="cron.task" name="write">
+        <value eval="[ref('cron_task_storage_collect')]"/>
+        <value eval="{'cadence': 'hour', 'sequence': 12}"/>
+    </function>
+</odoo>

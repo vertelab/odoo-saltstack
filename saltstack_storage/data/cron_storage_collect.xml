@@ -30,8 +30,20 @@
                  På `daily` är hela fleetet täckt på drygt en vecka, och
                  varje minion mäts ungefär var 8:e dag. Det är rätt
                  avvägning för lagringssiffror som ändras långsamt. -->
-            <field name="cadence">daily</field>
-            <field name="sequence">30</field>
+            <!-- CADENCE `hour` (ändrad i drift 2026-12-14, T/51562).
+                 Den deklarerades som `daily` med motiveringen att fleetet
+                 täcks på drygt en vecka. Men mätningen tog aldrig slut:
+                 svepet mätte Borg per arkiv (75-120 s/arkiv) och kom aldrig
+                 igenom på sin budget. Nu när `archive_stats=0` läser den
+                 färdig cache i stället går en runda på minuter, och en
+                 timme mellan rundorna ger färska siffror utan att belasta
+                 backup-disken.
+
+                 sequence 30 -> 12: uppgiften låg SIST och fick aldrig en
+                 ostörd timme (ai_close_idle 292 s + minion_sync 328 s +
+                 ai_graph_sync 622 s = 1 242 s före den). -->
+            <field name="cadence">hour</field>
+            <field name="sequence">12</field>
             <!-- 900 s, inte 1800 (2026-11-18). Tasken har en egen
                  tidsbudget (`saltstack_storage.storage_collect_budget_seconds`,
                  default 600 s) och sparar en cursor, så en körning ska

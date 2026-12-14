@@ -33,6 +33,7 @@ GB = 1024.0 ** 3
 # means; adding an artefact here is the only way to make it countable.
 ARTIFACT_LAYER = {
     'lxd_container': 'primary',
+    'disk': 'primary',
     'postgres_db': 'primary',
     'filestore_s3': 'primary',
     'borg_db': 'backup',
@@ -62,6 +63,7 @@ class StorageMeasurement(models.Model):
     artifact = fields.Selection(
         selection=[
             ('lxd_container', 'LXD container'),
+            ('disk', 'Disk (värdfilsystem)'),
             ('filestore_s3', 'Filestore (S3)'),
             ('postgres_db', 'PostgreSQL database'),
             ('borg_db', 'Borg backup — database'),
@@ -521,7 +523,7 @@ class StorageMeasurement(models.Model):
         # börjar om från början.
         Param = self.env['ir.config_parameter'].sudo()
         budget = int(Param.get_param(
-            'saltstack_storage.storage_collect_budget_seconds', '600') or 600)
+            'saltstack_storage.storage_collect_budget_seconds', '420') or 420)
         cursor = Param.get_param('saltstack_storage.collect_cursor', '') or ''
 
         domain = [('active', '=', True)]
@@ -567,8 +569,12 @@ class StorageMeasurement(models.Model):
             try:
                 with self.env.cr.savepoint():
                     self.env.cr.execute("SET LOCAL lock_timeout = '2s'")
+                    # archive_stats=0 (T/51562): cachen ägs av
+                    # `borg_archive_cache` (sequence 25). Att mäta per arkiv
+                    # här kostade 75-120 s PER ARKIV och tog svepet till
+                    # 372 s/minion — budgeten var 600 s.
                     minion._collect_storage_measurements(
-                        write_odoo_stats=False)
+                        write_odoo_stats=False, archive_stats=0)
                 done += 1
                 last_name = minion.name
                 objects.append({

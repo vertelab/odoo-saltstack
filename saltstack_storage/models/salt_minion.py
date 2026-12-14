@@ -211,7 +211,8 @@ class SaltMinion(models.Model):
                     'Kunde inte slå upp LXD-värd för %s: %s', self.name, exc)
         return candidates[0] if candidates else None
 
-    def _collect_storage_measurements(self, write_odoo_stats=True):
+    def _collect_storage_measurements(self, write_odoo_stats=True,
+                                      archive_stats=None):
         """Measure every artefact for this minion.
 
         Delegates to the Salt execution module `storage.info`, which returns
@@ -256,8 +257,14 @@ class SaltMinion(models.Model):
         # eget fotavtryck. Samma uppdelning som `_measure_storage()` i
         # basmodulen redan gör — men den vägen anropas bara av knappen, inte
         # av cron.
-        archive_stats = int(self.env['ir.config_parameter'].sudo().get_param(
-            'saltstack_storage.borg_archive_stats', '1') or 1)
+        # `archive_stats` kan skickas in av anroparen. Cron-svepet skickar 0
+        # (T/51562): `borg_archive_cache` äger den dyra mätningen, och ett
+        # svep som mäter per arkiv tar 75-120 s per arkiv — mätt 372 s per
+        # minion, vilket sprängde både budgeten och hour-ticken.
+        if archive_stats is None:
+            archive_stats = int(
+                self.env['ir.config_parameter'].sudo().get_param(
+                    'saltstack_storage.borg_archive_stats', '1') or 1)
         try:
             # salt_call returns a JSON STRING — decode it. Using the raw
             # string as a dict silently produced "'str' object has no
