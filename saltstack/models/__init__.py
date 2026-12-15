@@ -10,3 +10,5 @@ from . import salt_alert
 from . import salt_runlog
 from . import salt_api
 from . import res_config_settings
+from . import ir_cron
+from . import cron_task

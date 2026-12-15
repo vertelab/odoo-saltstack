@@ -11,3 +11,4 @@ from . import test_storage_types
 from . import test_salt_api
 from . import test_cron_tick_migration
 from . import test_cron_result
+from . import test_scheduled_jobs_menu

@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ── Alla schemalagda jobb ────────────────────────────────────────── -->
+    <!--
+         T/51526 del 2 (T/12800). Två schemaläggare lever sida vid sida:
+         Odoos `ir.cron` (78 aktiva) och `cron_tick`s `cron.task` (84 aktiva).
+         Ingen yta visade dem tillsammans — "Schemalagda jobb (Odoo)" i
+         Inställningar → Tekniskt visar bara ir.cron, och Saltstacks
+         Konfiguration → Schemalagda jobb bara modulens egna cron.task.
+
+         Här öppnas båda under samma menygren. Två undermenyer i stället för
+         två flikar: en `ir.actions.act_window` har EN `res_model`, och att
+         bygga en klientflik för två modeller vore mer kod än nytta.
+
+         GRUPPEN ÄR MEDVETEN: `ir.cron` kräver `base.group_system`
+         (`ir.actions.act_window` radregeln är `base.group_cron` = Settings).
+         En meny med bara `saltstack.group_saltstack_officer` skulle visa
+         menyn men neka fältet på ir.cron-raden. `saltstack.group_saltstack_admin`
+         ärver också `base.group_system` (`security/saltstack_groups.xml`), så
+         Saltstack-administratörer ser båda.
+    -->
+
+    <!-- ── cron.task (cron_tick) — alla modulers jobb, med körhistorik ── -->
+    <record id="view_saltstack_all_cron_tasks_list" model="ir.ui.view">
+        <field name="name">cron.task.all.list</field>
+        <field name="model">cron.task</field>
+        <field name="arch" type="xml">
+            <list string="Schemalagda jobb (cron_tick)"
+                  decoration-danger="failure_count &gt; 0"
+                  decoration-warning="is_overdue"
+                  decoration-muted="not active">
+                <field name="name"/>
+                <field name="technical_name"/>
+                <field name="module" optional="show"/>
+                <field name="cadence_label" optional="show"/>
+                <field name="last_run" optional="show"/>
+                <field name="failure_count" optional="show"/>
+                <field name="run_log_count" optional="show"/>
+                <field name="last_log_status"/>
+                <field name="is_overdue" optional="hide"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_saltstack_all_cron_tasks" model="ir.actions.act_window">
+        <field name="name">Schemalagda jobb (cron_tick)</field>
+        <field name="res_model">cron.task</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_saltstack_all_cron_tasks_list"/>
+        <field name="search_view_id" ref="cron_tick.view_cron_task_search"/>
+        <field name="context">{'search_default_filter_active': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Inga schemalagda jobb i cron_tick
+            </p>
+        </field>
+    </record>
+
+    <!-- ── ir.cron (Odoo) — med ärlig historik-kolumn ─────────────────── -->
+    <record id="view_saltstack_all_ir_cron_list" model="ir.ui.view">
+        <field name="name">ir.cron.all.list</field>
+        <field name="model">ir.cron</field>
+        <field name="arch" type="xml">
+            <list string="Schemalagda jobb (Odoo)"
+                  decoration-danger="failure_count &gt; 0"
+                  decoration-muted="(not active)">
+                <field name="priority" optional="hide"/>
+                <field name="name"/>
+                <field name="model_id"/>
+                <field name="nextcall"/>
+                <field name="lastcall"/>
+                <field name="failure_count"/>
+                <field name="saltstack_run_history"/>
+                <field name="interval_number" optional="hide"/>
+                <field name="interval_type" optional="hide"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_saltstack_all_ir_cron" model="ir.actions.act_window">
+        <field name="name">Schemalagda jobb (Odoo)</field>
+        <field name="res_model">ir.cron</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_saltstack_all_ir_cron_list"/>
+        <!-- Samma undantag som grundmodulens `base.ir_cron_act` — posten med
+             id 4 är Odoos egen uppdateringsnotifiering som annars skräpar i
+             listan. Domanet ligger i actionen, inte i menyn. -->
+        <field name="domain">[('id', '!=', 4)]</field>
+        <field name="context">{'search_default_all': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Inga schemalagda jobb i ir.cron
+            </p>
+        </field>
+    </record>
+
+    <!-- ── Meny i Saltstack-roten ──────────────────────────────────────── -->
+    <menuitem id="menu_saltstack_all_jobs"
+              name="Alla schemalagda jobb"
+              parent="menu_saltstack_root"
+              sequence="50"
+              groups="base.group_system"/>
+
+    <menuitem id="menu_saltstack_all_cron_tasks"
+              name="cron_tick-jobb"
+              parent="menu_saltstack_all_jobs"
+              action="action_saltstack_all_cron_tasks"
+              sequence="10"
+              groups="base.group_system"/>
+
+    <menuitem id="menu_saltstack_all_ir_cron"
+              name="Odoo-jobb (ir.cron)"
+              parent="menu_saltstack_all_jobs"
+              action="action_saltstack_all_ir_cron"
+              sequence="20"
+              groups="base.group_system"/>
+</odoo>

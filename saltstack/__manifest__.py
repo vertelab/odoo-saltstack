@@ -2,7 +2,7 @@
 
 {
     'name': 'SaltStack Infrastructure',
-    'version': '18.0.1.89.0',
+    'version': '18.0.1.91.0',
     'category': 'Infrastructure',
     'summary': 'Manage SaltStack minions, pillar anchors and infrastructure.',
     'description': '''
@@ -43,6 +43,7 @@ Features:
         'data/sync_actions.xml',
         'data/minion_update_actions.xml',
         'views/saltstack_menu_views.xml',
+        'views/scheduled_jobs_views.xml',
         'views/res_config_settings_views.xml',
         'views/res_partner_views.xml',
         'views/salt_pillar_views.xml',
