@@ -26,4 +26,4 @@
 
 - [x] 4.1 Uppdatera `saltstack_storage/README.md` med den nya arkitekturbilden (värdjobb, två filer, en cache) och påpeka att `borg-sizes.json` inte längre läses
 - [x] 4.2 Uppdatera `borg-backup`-skillens avsnitt om cache (värdjobbet + fönstret 10:15–22:00, aldrig sön 12–14)
-- [ ] 4.3 Committa i `vertelab/odoo-saltstack` (branch `18.0`) och salt-repot med engelsk commit-text som namnger rotorsaken (`archives_total` saknat, dubbel cache, ingen gallring)
+- [x] 4.3 Committa i `vertelab/odoo-saltstack` (branch `18.0`) och salt-repot med engelsk commit-text som namnger rotorsaken (`archives_total` saknat, dubbel cache, ingen gallring)
