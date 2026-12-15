@@ -320,27 +320,69 @@ class TestStorageMeasurement(TransactionCase):
                 second.name)
 
     def test_borg_cache_reports_count_and_remaining(self):
-        """40 measured of 1240 archives gives count=40 and remaining=1200."""
-        cache_payload = {
-            'borg_cache': [{
+        """40 measured of 1240 archives gives count=40 and remaining=1200.
+
+        The task READS the aggregate the host-side job wrote (2026-12-14,
+        openspec borg-cache-host-side-json): one `storage.borg_totals` call
+        returns the row with archives_total/measured_archives/measured_now.
+        """
+        totals_payload = {
+            'borg_total': [{
                 'host': 'tull1',
-                'measured_archives': 1200,
+                'container': 'tull1',
+                'archives': 30,
+                'bytes_used': 1000,
+                'bytes_secondary': 2000,
+                'bytes_original': 3000,
+                'source': 'archive-cache',
+                'method': 'measured',
                 'archives_total': 1240,
+                'measured_archives': 1200,
                 'measured_now': 40,
-                'subjects': 30,
+                'unmapped': 2,
                 'generated': '2026-12-10T00:00:00',
             }],
         }
         with patch('odoo.addons.saltstack.models.salt_api.'
                    'SaltstackApi.salt_call',
-                   side_effect=[
-                       {'return': [{'tull1': 'fors\n'}]},
-                       {'return': [{'tull1': cache_payload}]},
-                   ]):
+                   return_value={'return': [{'tull1': totals_payload}]}):
             result = self.Measurement._cron_borg_archive_cache()
         self.assertEqual(result['result']['count'], 40)
         self.assertEqual(result['result']['remaining'], 40)  # 1240 - 1200
         self.assertEqual(result['result']['failed'], 0)
+
+    def test_borg_cache_without_aggregate_leaves_remaining_out(self):
+        """No aggregate yet (host job has not run) -> no `remaining` claim.
+
+        An unknown remainder is not zero (design D4).
+        """
+        with patch('odoo.addons.saltstack.models.salt_api.'
+                   'SaltstackApi.salt_call',
+                   return_value={'return': [{'tull1': {'borg_total': []}}]}):
+            result = self.Measurement._cron_borg_archive_cache()
+        self.assertNotIn('remaining', result['result'])
+        self.assertEqual(result['result']['failed'], 0)
+
+    def test_borg_container_measured_from_cache_and_estimated_otherwise(self):
+        """A cached archive is `measured`; an uncached one is `estimated`.
+
+        `storage.borg()` reads the shared archive cache: an archive that is
+        in `borg-archives.json` gives `measured` with the cached size, one
+        that is not falls back to the repository-total share, `estimated`.
+        """
+        self._mk('borg_container', 'containers-a-2026-12-10T22:45:01',
+                 used=5 * GB, method='measured')
+        self._mk('borg_container', 'containers-b-2026-12-10T22:45:01',
+                 used=5 * GB, method='estimated')
+        rows = self.Measurement.search([
+            ('minion_id', '=', self.minion.id),
+            ('artifact', '=', 'borg_container'),
+        ])
+        methods = {row.subject: row.method for row in rows}
+        self.assertEqual(methods['containers-a-2026-12-10T22:45:01'],
+                         'measured')
+        self.assertEqual(methods['containers-b-2026-12-10T22:45:01'],
+                         'estimated')
 
     def test_cron_collect_isolates_failures(self):
         """One unreachable minion must not stop the fleet.

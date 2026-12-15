@@ -115,15 +115,21 @@ whole time.
 1. **Repository total** — `borg info <repo>` *without* an archive name.
    ~0.2 s, gives `cache.stats.unique_csize` (the deduplicated size the repo
    actually occupies). This is the only number that may be summed.
-2. **Per-archive size** — cached in `/var/lib/storage-info/borg-sizes.json`
-   and refreshed for at most `archive_stats` archives per run (default **1**).
-   Everything else reports the cached value, or the repository total divided
-   by the archive count, marked `estimated`.
+2. **Per-archive size** — read from the SHARED archive cache
+   (`/var/lib/storage-info/borg-totals.json` + `borg-archives.json`), built by
+   the HOST-SIDE job `borg-archive-cache.sh` (cron on the borg host, 10:15).
+   An archive in the cache is `measured`; an archive not yet measured falls
+   back to the repository total divided by the archive count, `estimated`.
 
 Result: `storage.info` for a full host went from **2 h 20 min → 17 s**.
 
-Set `saltstack_storage.borg_archive_stats = 0` to skip per-archive
-measurement entirely (repository total only).
+**`borg-sizes.json` is no longer read** (2026-12-14, openspec
+`borg-cache-host-side-json`): before it there were TWO archive caches, and
+`storage.borg()` wrote the old one (one archive measured per run, the rest
+the same estimated share). The host-side job is the only writer now; it
+prunes the cache against `borg list` each run and writes the small aggregate
+`borg-totals.json` LAST. `archive_stats` is kept in the signature but is
+deprecated and has no effect.
 
 ## Scheduling — `cron_tick`, not `ir.cron`
 
@@ -157,7 +163,11 @@ real counters in the run log instead of an opaque dict.
 | Task | `result` | `metrics` | `objects` |
 |---|---|---|---|
 | `storage_collect` | `count` = minions measured, `failed` = number that raised, `remaining` = minions after the cursor | `cursor` = where the sweep stopped | one row per minion: `salt.minion`, `role='updated'` with the measurement time in `detail`, or `role='failed'` with the error text |
-| `borg_archive_cache` | `count` = archives measured this run, `remaining` = archives still uncached, `failed` = hosts that raised | `borg_host`, `hosts` | — |
+| `borg_archive_cache` | `count` = archives measured in the last host run, `remaining` = `archives_total - measured_archives` (LEFT OUT when no aggregate exists), `failed` = 1 when the read failed | `borg_host`, `archives_total`, `measured_archives`, `unmapped` | — |
+
+The `borg_archive_cache` task READS the aggregate the host-side job
+(`borg-archive-cache.sh`, cron 10:15 on the borg host) has written. It no
+longer measures anything itself — the 17 s per archive belong to the host.
 
 ```python
 # storage_collect, 21 minions measured before the budget ran out

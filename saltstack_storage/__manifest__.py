@@ -2,7 +2,7 @@
 
 {
     'name': 'SaltStack Storage Measurement',
-    'version': '18.0.1.2.11',
+    'version': '18.0.1.2.12',
     'category': 'Infrastructure',
     'summary': 'Measure and summarise storage per minion and customer.',
     'description': '''

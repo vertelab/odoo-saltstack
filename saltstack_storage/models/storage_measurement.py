@@ -299,10 +299,29 @@ class StorageMeasurement(models.Model):
 
         A NEW row is always created — the history is the point. The views
         show the latest row per (minion, artifact, subject) as "current".
+
+        EXCEPTION (2026-12-14, openspec borg-cache-host-side-json, D8): a
+        `borg_container`/`borg_db` row that is `estimated` and UNCHANGED
+        since the latest row for the same key is not a new measurement — it
+        is the same fallback share (26 identical rows per container and
+        sweep). Then only `measured_at` is refreshed on the existing row.
         """
         if artifact not in ARTIFACT_LAYER:
             raise ValidationError(_(
                 'Okänd artefakt: %s') % artifact)
+        if (artifact in ('borg_container', 'borg_db')
+                and method == 'estimated'):
+            latest = self.search([
+                ('minion_id', '=', minion.id if minion else False),
+                ('artifact', '=', artifact),
+                ('subject', '=', subject or False),
+            ], order='measured_at desc, id desc', limit=1)
+            if (latest and latest.method == 'estimated'
+                    and abs(latest.bytes_used - (bytes_used or 0.0)) < 1.0
+                    and abs(latest.bytes_secondary
+                            - (bytes_secondary or 0.0)) < 1.0):
+                latest.write({'measured_at': fields.Datetime.now()})
+                return latest
         return self.create({
             'minion_id': minion.id if minion else False,
             'artifact': artifact,
@@ -389,81 +408,75 @@ class StorageMeasurement(models.Model):
 
     @api.model
     def _cron_borg_archive_cache(self):
-        """Build the Borg archive cache on the backup host.
+        """Read the Borg archive cache the host-side job has built.
+
+        THE GROVJOB IS NOT HERE (2026-12-14, openspec
+        borg-cache-host-side-json). `borg info <repo>::<archive>` costs ~17 s
+        and takes an exclusive repository lock, so the heavy pass runs as a
+        cron job ON THE BORG HOST (`borg-archive-cache.sh`, 10:15) and writes
+        `/var/lib/storage-info/borg-totals.json`. This task only READS that
+        small aggregate (via `storage.borg_totals`) — seconds, not minutes.
 
         Runs BEFORE `storage_collect` (sequence 25 vs 30) so the collection
-        reads a warm cache. Measures a bounded number of NEW archives per
-        run — in steady state that is a handful per week.
+        reads a warm cache.
 
-        Returns the `cron_tick` run-result contract (design D5): `count` is
-        the archives measured in this run, `remaining` those still uncached.
-        When the host listing fails, `failed` is 1 and `remaining` is left
-        out — an unknown remainder is not zero.
+        Returns the `cron_tick` run-result contract: `count` = archives
+        measured in the last host run, `remaining` = archives still uncached
+        (`archives_total - measured_archives`). When the aggregate is missing
+        the remainder is LEFT OUT — an unknown remainder is not zero.
         """
         borg_host = self.env['ir.config_parameter'].sudo().get_param(
             'saltstack_storage.borg_host', '') or 'tull1'
         api = self.env['saltstack.api']
-        budget = int(self.env['ir.config_parameter'].sudo().get_param(
-            'saltstack_storage.borg_archive_budget', '50') or 50)
 
-        # Every LXD host that has a Borg repository on the backup host.
-        results, failed = [], []
-        measured = 0
-        remaining = 0
+        # The aggregate is per (host, kind, subject). Ask the borg host for
+        # one container's total; the cache metadata rides along in the same
+        # reply, so one call is enough.
         try:
-            raw = api.salt_call('local', borg_host, 'cmd.run',
-                                'ls /srv/borgbackup/lxd 2>/dev/null',
-                                timeout=120)
-            listing = str((json.loads(raw) if isinstance(raw, str) else raw)
-                          .get('return', [{}])[0].get(borg_host, '') or '')
+            raw = api.salt_call('local', borg_host, 'storage.borg_totals',
+                                borg_host, borg_host, timeout=120)
+            res = json.loads(raw) if isinstance(raw, str) else raw
+            payload = (res.get('return') or [{}])[0].get(borg_host) or {}
+            rows = payload.get('borg_total') or []
+            row = rows[0] if rows else {}
         except Exception as exc:  # noqa: BLE001
-            _logger.warning('Borg host listing failed: %s', exc)
-            # No listing means no knowledge of the archive set — `remaining`
-            # is left out rather than claiming "nothing left to measure".
+            _logger.warning('Borg totals read failed: %s', exc)
             return {
-                'result': {'failed': 1, 'summary': 'borg host listing failed'},
+                'result': {'failed': 1,
+                           'summary': 'borg totals read failed'},
                 'metrics': {'borg_host': borg_host,
                             'error': str(exc)},
             }
 
-        for lxd_host in [h.strip() for h in listing.splitlines() if h.strip()]:
-            try:
-                raw = api.salt_call('local', borg_host,
-                                    'storage.borg_archive_cache',
-                                    lxd_host, budget, timeout=7200)
-                res = json.loads(raw) if isinstance(raw, str) else raw
-                payload = (res.get('return') or [{}])[0].get(borg_host) or {}
-                cache = payload.get('borg_cache') or {}
-                # The Salt module returns `borg_cache` as a one-element list
-                # (see `_modules/storage.py`); accept both shapes.
-                if isinstance(cache, list):
-                    cache = cache[0] if cache else {}
-                results.append(cache)
-                measured += int(cache.get('measured_now') or 0)
-                # Archives already in the cache are never measured again, so
-                # what is left is the archive set minus the cache.
-                remaining += max(
-                    0, int(cache.get('archives_total') or 0)
-                    - int(cache.get('measured_archives') or 0))
-            except Exception as exc:  # noqa: BLE001
-                self.env.invalidate_all()
-                _logger.warning('Borg cache failed for %s: %s', lxd_host, exc)
-                failed.append('%s: %s' % (lxd_host, exc))
-        _logger.info('Borg archive cache: %s hosts, %s failed',
-                     len(results), len(failed))
-        # `cron_tick` run-result contract (design D5): `count` is the archives
-        # measured in this run, `remaining` those still uncached.
+        archives_total = row.get('archives_total')
+        measured_archives = row.get('measured_archives')
+        measured_now = row.get('measured_now')
+        if archives_total is None or measured_archives is None:
+            # No aggregate yet (host job has not run). Do not claim 0.
+            return {
+                'result': {'count': 0, 'failed': 0,
+                           'summary': 'no borg archive cache yet'},
+                'metrics': {'borg_host': borg_host},
+            }
+
+        remaining = max(0, int(archives_total) - int(measured_archives))
+        count = int(measured_now or 0)
+        _logger.info(
+            'Borg archive cache: %s measured, %s remaining (read)',
+            measured_archives, remaining)
         return {
             'result': {
-                'count': measured,
-                'failed': len(failed),
+                'count': count,
+                'failed': 0,
                 'remaining': remaining,
-                'summary': '%d archives measured, %d remaining' % (
-                    measured, remaining),
+                'summary': '%d archives cached, %d remaining' % (
+                    measured_archives, remaining),
             },
             'metrics': {
                 'borg_host': borg_host,
-                'hosts': len(results),
+                'archives_total': int(archives_total),
+                'measured_archives': int(measured_archives),
+                'unmapped': row.get('unmapped'),
             },
         }
 
