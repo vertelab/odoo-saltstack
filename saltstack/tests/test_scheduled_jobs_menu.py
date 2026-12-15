@@ -14,7 +14,7 @@ gruppkravet (operatören får tom lista) eller göra en siffra av en utebliven
 mätning.
 """
 
-from odoo.tests.common import TransactionCase, tagged
+from odoo.tests.common import TransactionCase, new_test_user, tagged
 
 
 @tagged('post_install', '-at_install')
@@ -65,6 +65,23 @@ class TestScheduledJobsMenu(TransactionCase):
         self.assertFalse(
             action.domain or '',
             'listan ska inte filtrera på modul, har %r' % (action.domain,))
+
+    def test_untrained_officer_does_not_see_the_menu(self):
+        """Saltstack-officer UTAN Settings ser inte menyn (verifierat).
+
+        ir.cron kräver `base.group_system`. En officer som bara har
+        `saltstack.group_saltstack_officer` ska inte se ingången — i stället
+        för att se menyn och få en tom lista.
+        """
+        officer = new_test_user(
+            self.env, login='t12800_officer',
+            groups='base.group_user,saltstack.group_saltstack_officer')
+        visible = self.Menu.with_user(officer)._visible_menu_ids()
+        menu_id = self._menu('menu_saltstack_all_jobs').id
+        self.assertNotIn(
+            menu_id, visible,
+            'officer utan base.group_system ska inte se "Alla schemalagda '
+            'jobb"')
 
     # ── Kolumner i listvyn ──────────────────────────────────────────────
 
