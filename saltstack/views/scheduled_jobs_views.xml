@@ -15,9 +15,11 @@
          GRUPPEN ÄR MEDVETEN: `ir.cron` kräver `base.group_system`
          (`ir.actions.act_window` radregeln är `base.group_cron` = Settings).
          En meny med bara `saltstack.group_saltstack_officer` skulle visa
-         menyn men neka fältet på ir.cron-raden. `saltstack.group_saltstack_admin`
-         ärver också `base.group_system` (`security/saltstack_groups.xml`), så
-         Saltstack-administratörer ser båda.
+         menyn men neka fältet på ir.cron-raden. Alla i Settings
+         (`base.group_system`) blir automatiskt `saltstack.group_saltstack_admin`
+         (security/saltstack_groups.xml) — men omvänt gäller inte: en ren
+         Saltstack-administratör utan Settings ser inte menyn. Det är rätt:
+         han skulle ändå inte få läsa ir.cron-raden.
     -->
 
     <!-- ── cron.task (cron_tick) — alla modulers jobb, med körhistorik ── -->
