@@ -481,6 +481,71 @@ class StorageMeasurement(models.Model):
         }
 
     @api.model
+    def action_cron_check_storage_age(self):
+        """Vakt: har lagringsmätningen uppdaterats nyligen? (T/51562)
+
+        Mäter RESULTATET (max measured_at), inte att jobbet kördes. Samma
+        princip som `action_cron_check_sync_age` i saltstack — skillnaden
+        som saknades 2026-12-13: svepet stod still i 21 timmar med
+        failure_count=0.
+        """
+        from datetime import timedelta
+
+        # Svepet går hour-cadence. 2x intervallet = 2 h; men en full runda
+        # över hela fleetet tar ~5 timmar, så en enskild minion kan vara
+        # upp till 7 h gammal med god marginal (godkänt beslut 2026-12-11).
+        # Tröskeln är därför 24 h — det larmar först när något är RIKTIGT
+        # fel, inte vid normal eftersläpning.
+        threshold_hours = int(self.env['ir.config_parameter'].sudo().get_param(
+            'saltstack_storage.storage_age_alert_hours', '24') or 24)
+
+        newest = self.search([('legacy_reference', '=', False)],
+                             order='measured_at desc', limit=1)
+        newest_at = newest.measured_at if newest else False
+        cutoff = fields.Datetime.now() - timedelta(hours=threshold_hours)
+
+        Alert = self.env['saltstack.alert']
+        trigger = 'Lagringsmätningen har stannat'
+
+        if newest_at and newest_at >= cutoff:
+            # Färskt igen — stäng ett tidigare larm.
+            stale = Alert.search([
+                ('resolved', '=', False),
+                ('normalized_trigger', '=', trigger.lower()),
+            ])
+            if stale:
+                stale.write({'resolved': True})
+                _logger.info('Lagringsmätningen är färsk igen — stängde %s '
+                             'larm', len(stale))
+            return {'stale': False, 'newest': str(newest_at),
+                    'threshold_hours': threshold_hours,
+                    'resolved_alerts': len(stale)}
+
+        existing = Alert.search([
+            ('resolved', '=', False),
+            ('normalized_trigger', '=', trigger.lower()),
+        ], limit=1)
+        if not existing:
+            Alert.create({
+                # INGEN källa: source är ett Selection som basmodulen lämnar
+                # tomt (samma fälla som action_cron_check_sync_age).
+                'source': False,
+                'category': 'process',
+                'severity': 12,
+                'trigger_name': trigger,
+                'description': (
+                    'Senaste lagringsmätningen: %s. Tröskel: %s h. '
+                    'Svepet (storage_collect) kanske kör men skriver inget — '
+                    'kontrollera last_run och failure_count på cron.task.'
+                    % (newest_at or '(aldrig)', threshold_hours)),
+                'timestamp': fields.Datetime.now(),
+                'last_occurrence': fields.Datetime.now(),
+            })
+        return {'stale': True, 'newest': str(newest_at or ''),
+                'threshold_hours': threshold_hours,
+                'alert_created': not bool(existing)}
+
+    @api.model
     def _cron_collect_all(self):
         """Collect measurements for every active minion.
 

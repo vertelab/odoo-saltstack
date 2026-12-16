@@ -2,7 +2,7 @@
 
 {
     'name': 'SaltStack Storage Measurement',
-    'version': '18.0.1.2.13',
+    'version': '18.0.1.2.14',
     'category': 'Infrastructure',
     'summary': 'Measure and summarise storage per minion and customer.',
     'description': '''
@@ -38,6 +38,7 @@ SaltStack Storage Measurement
         'data/cron_storage_collect.xml',
         'data/cron_storage_collect_update.xml',
         'data/cron_borg_cache.xml',
+        'data/cron_check_storage_age.xml',
         'views/storage_measurement_views.xml',
         'views/salt_minion_views.xml',
         'views/storage_menu_views.xml',

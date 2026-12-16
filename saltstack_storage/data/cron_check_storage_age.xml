@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ── Vakt: lagringsmätningen får inte stanna tyst (T/51562) ────────
+         Samma klass av fel som T/12682: jobbet "kör" och rapporterar ok,
+         men resultatet blir aldrig färskt. Svepet stod still i 21 timmar
+         2026-12-13→14 med failure_count=0.
+
+         Vakten mäter RESULTATET (max measured_at), inte att jobbet körde.
+         Kadens hour, tidig i kön (sequence 16) så den hinner före
+         storage_collect (sequence 12)? Nej — 16 efter 12: vi vill att svepet
+         ska ha fått chansen först. Väntar på ett färskt värde samma timme.
+
+         Dedup via normalized_trigger, auto-resolve när mätningen blir färsk.
+    -->
+    <record id="cron_task_check_storage_age" model="cron.task">
+        <field name="name">Storage: kontrollera att mätningen uppdateras</field>
+        <field name="technical_name">check_storage_age</field>
+        <field name="module">saltstack_storage</field>
+        <field name="model_name">saltstack.storage.measurement</field>
+        <field name="method_name">action_cron_check_storage_age</field>
+        <field name="cadence">hour</field>
+        <field name="sequence">16</field>
+        <field name="timeout_seconds">120</field>
+        <field name="active" eval="True"/>
+    </record>
+</odoo>

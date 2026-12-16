@@ -13,6 +13,8 @@ Adds three things to the base minion registry:
 import json
 import logging
 
+from datetime import timedelta
+
 from odoo import _, api, fields, models
 
 _logger = logging.getLogger(__name__)
@@ -49,12 +51,27 @@ class SaltMinion(models.Model):
     storage_measured_at = fields.Datetime(
         string='Senast mätt',
         compute='_compute_storage_layers',
+        store=True,
+        index=True,
+        help='When the latest measurement was taken. Stored so it can be '
+             'searched and filtered (a computed field without store cannot '
+             'be used in a domain).',
     )
     storage_missing_count = fields.Integer(
         string='Saknade artefakter',
         compute='_compute_storage_layers',
+        store=True,
         help='Number of artefacts with no measurement. A sum with missing '
-             'artefacts is never presented as complete.',
+             'artefacts is never presented as complete. Stored so the '
+             '"incomplete sum" filter works.',
+    )
+    storage_is_stale = fields.Boolean(
+        string='Mätningen är gammal',
+        compute='_compute_storage_layers',
+        store=True,
+        help='True when the last measurement is older than 24 h (or never '
+             'taken). Stored so it can be used in a search filter — XML '
+             'domains cannot express relative dates in this Odoo version.',
     )
     storage_summary_title = fields.Char(
         string='Lagringssammanfattning',
@@ -137,6 +154,9 @@ class SaltMinion(models.Model):
                 else 'Primärdata: container + databas + filestore')
             dates = [d for d in rows.mapped('measured_at') if d]
             rec.storage_measured_at = max(dates) if dates else False
+            cutoff = fields.Datetime.now() - timedelta(hours=24)
+            rec.storage_is_stale = (
+                not rec.storage_measured_at or rec.storage_measured_at < cutoff)
 
             # Odoo tab values — latest row per artefact/subject.
             db_rows = rows.filtered(lambda r: r.artifact == 'postgres_db')

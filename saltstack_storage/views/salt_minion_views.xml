@@ -215,6 +215,13 @@
                 <attribute name="domain">[('storage_measurement_ids', '!=', False)]</attribute>
             </xpath>
             <xpath expr="//filter[@name='has_storage']" position="after">
+                <filter name="incomplete_sum"
+                        string="Ofullständig summa"
+                        domain="[('storage_missing_count', '&gt;', 0)]"/>
+                <filter name="stale_measurement"
+                        string="Mätningen är äldre än 24 h"
+                        domain="[('storage_is_stale', '=', True),
+                                ('state', '=', 'online')]"/>
             </xpath>
         </field>
     </record>
