@@ -53,6 +53,30 @@
                        decoration-warning="storage_missing_count &gt; 0"/>
             </xpath>
 
+            <!-- Gamla lagringslistan → länk till mätningarna ──────────
+                 `storage_ids` visar `salt.minion.storage`, som slutade
+                 fyllas 2026-10-22 och vars rader nu är historik
+                 (legacy_reference=True). Fliken ska visa de levande
+                 mätningarna, inte den frysta tabellen. -->
+            <xpath expr="//page[@name='storage']//field[@name='storage_ids']"
+                   position="replace">
+                <div class="mt-2">
+                    <button name="action_show_storage_measurements"
+                            type="object"
+                            class="btn btn-secondary"
+                            icon="fa-list">
+                        Visa lagringsmätningar
+                    </button>
+                    <div class="text-muted mt-2">
+                        Mätningarna ovan är de aktuella värdena.
+                        Den historiska tabellen <code>salt.minion.storage</code>
+                        (frusen 2026-10-22, migrerad med
+                        <code>legacy_reference</code>) är bevarad som referens
+                        men räknas aldrig in i en summa.
+                    </div>
+                </div>
+            </xpath>
+
             <!-- Odoo tab -->
             <xpath expr="//notebook" position="inside">
                 <page string="Odoo" name="odoo_storage"

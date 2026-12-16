@@ -165,6 +165,44 @@ class SaltMinion(models.Model):
             'context': {'default_minion_id': self.id},
         }
 
+    def action_measure_storage(self):
+        """Knappen "Mät storage" — mät till MÄTNINGARNA, inte gamla tabellen.
+
+        Överskriver `saltstack.action_measure_storage` (T/51562). Den gamla
+        implementationen skrev till `salt.minion.storage`, vars rader alla är
+        `legacy_reference=True` efter migreringen — mätningen blev osynlig i
+        varje vy (form, list, kanban, sökfilter läser alla
+        `saltstack.storage.measurement`).
+
+        Samma väg som cron-svepet: `_collect_storage_measurements()` skriver
+        till mätningarna. `archive_stats=0` — den dyra per-arkiv-mätningen
+        ägs av `borg_archive_cache` (sequence 25) och behövs inte här.
+        """
+        results = []
+        for rec in self:
+            try:
+                errors = rec._collect_storage_measurements(
+                    write_odoo_stats=False, archive_stats=0)
+                if errors:
+                    results.append('%s: fel (%s)' % (
+                        rec.name, ', '.join(str(e) for e in errors[:2])))
+                else:
+                    results.append('%s: %.1f GB total' % (
+                        rec.name, rec.measurement_total_gb))
+            except Exception as exc:  # noqa: BLE001 — one minion
+                _logger.exception('Storage measurement failed for %s',
+                                  rec.name)
+                results.append('%s: fel (%s)' % (rec.name, exc))
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _('Storage mätt'),
+                'message': '\n'.join(results),
+                'type': 'success',
+            },
+        }
+
     # ── Collection ────────────────────────────────────────────────────────
 
     def _resolve_lxd_host(self, api):
