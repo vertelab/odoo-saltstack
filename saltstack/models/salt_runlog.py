@@ -76,6 +76,9 @@ class SaltRunlog(models.Model):
         # Utan denna rad skrivs posten TYST om till 'other' — samma fälla som
         # kommentaren ovan varnar för.
         ('restore-test', 'Återställningstest'),
+        # T/51571 (2026-12-14): täckningsloggen — går BAKVÄGEN (vad som finns,
+        # inte vad som backats). Eget source så den går att filtrera.
+        ('coverage', 'Täckning'),
         ('manual', 'Manual action'),
         ('other', 'Other'),
     ], string='Source', default='other',

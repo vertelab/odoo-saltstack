@@ -110,9 +110,9 @@ class SaltLogController(http.Controller):
         # T/51526 (2026-12-10): 'automation' tillagd. Utan den syns
         # automation-posten aldrig i Dagens drift — endpointen bygger listan
         # ur `order`, inte ur selectionen.
-        order = ['restore-test', 'restic', 'lxd-backup', 'kvm', 'dirvish',
-                 'github-backup', 'wazuh', 'zabbix', 'odoosa', 'salt',
-                 'automation', 'manual', 'other']
+        order = ['restore-test', 'coverage', 'restic', 'lxd-backup', 'kvm',
+                 'dirvish', 'github-backup', 'wazuh', 'zabbix', 'odoosa',
+                 'salt', 'automation', 'manual', 'other']
 
         sources = []
         for src in order:
