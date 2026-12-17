@@ -72,6 +72,10 @@ class SaltRunlog(models.Model):
         # ny källa måste läggas till här innan publicisten tas i drift —
         # annars blir posten ofiltrerbar utan att någon märker det.
         ('automation', 'Automation'),
+        # T/12805 (2026-12-17): återställningsverifieringen (restic-verify.sh).
+        # Utan denna rad skrivs posten TYST om till 'other' — samma fälla som
+        # kommentaren ovan varnar för.
+        ('restore-test', 'Återställningstest'),
         ('manual', 'Manual action'),
         ('other', 'Other'),
     ], string='Source', default='other',
