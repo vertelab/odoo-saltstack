@@ -79,6 +79,10 @@ class SaltRunlog(models.Model):
         # T/51571 (2026-12-14): täckningsloggen — går BAKVÄGEN (vad som finns,
         # inte vad som backats). Eget source så den går att filtrera.
         ('coverage', 'Täckning'),
+            # 2026-12-18: Strix AI-pentest (söndagskörningen). Eget source så
+            # pentest-resultatet går att filtrera — utan raden skrivs posten
+            # TYST om till 'other' (samma fälla som kommentaren ovan varnar för).
+            ('strix', 'Strix AI-pentest'),
         ('manual', 'Manual action'),
         ('other', 'Other'),
     ], string='Source', default='other',

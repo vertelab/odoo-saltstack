@@ -112,7 +112,7 @@ class SaltLogController(http.Controller):
         # ur `order`, inte ur selectionen.
         order = ['restore-test', 'coverage', 'restic', 'lxd-backup', 'kvm',
                  'dirvish', 'github-backup', 'wazuh', 'zabbix', 'odoosa',
-                 'salt', 'automation', 'manual', 'other']
+                 'salt', 'automation', 'strix', 'manual', 'other']
 
         sources = []
         for src in order:
